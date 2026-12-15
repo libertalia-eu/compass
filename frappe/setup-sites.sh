@@ -108,16 +108,23 @@ PYTHON
 install_apps() {
   local site="$1" app apps required customer_apps
   read -ra customer_apps <<<"$(tr '\n' ' ' 2>/dev/null <customer-apps.txt || true)"
-  read -ra apps <<<"${COMPASS_APPS:-$(printf '%s\n' frappe compass_sso compass_admin ${customer_apps[@]+"${customer_apps[@]}"} | grep -vxFf - sites/apps.txt | tr '\n' ' ')}"
+  if [ -n "${COMPASS_APPS:-}" ]; then
+    # The named apps in the order of the image (frappe/apps.json): HRMS comes before erpnext_germany, whose HR fields need it.
+    read -ra apps <<<"$(tr ' ' '\n' <<<"$COMPASS_APPS" | grep -v '^$' | grep -xFf - sites/apps.txt | tr '\n' ' ')"
+  else
+    # ERPNext and its apps come only when named (REQ-124): a system without a list gets no accounting on an update.
+    read -ra apps <<<"$(printf '%s\n' frappe compass_sso compass_admin erpnext hrms erpnext_germany eu_einvoice ${customer_apps[@]+"${customer_apps[@]}"} | grep -vxFf - sites/apps.txt | tr '\n' ' ')"
+  fi
   for app in "${apps[@]}" compass_sso compass_admin ${customer_apps[@]+"${customer_apps[@]}"}; do
     if ! bench --site "$site" list-apps 2>/dev/null | grep -q "^$app "; then
       bench --site "$site" install-app "$app"
     fi
   done
   [ -n "${COMPASS_APPS:-}" ] || return 0
-  # An app taken off the list stays and stays reachable: say so. The apps a listed app requires (required_apps) count as listed.
+  # An app taken off the list stays and stays reachable: say so. The apps a listed app requires (required_apps) count as listed;
+  # an entry may name the repository too ("frappe/erpnext" in HRMS), the app is its last part.
   for app in "${apps[@]}"; do
-    read -ra required <<<"$(sed -n 's/^required_apps *= *\[\(.*\)\]/\1/p' "apps/$app/$app/hooks.py" 2>/dev/null | tr -d "\"',")"
+    read -ra required <<<"$(sed -n 's/^required_apps *= *\[\(.*\)\]/\1/p' "apps/$app/$app/hooks.py" 2>/dev/null | tr -d "\"'," | sed 's#[^ ]*/##g')"
     apps+=(${required[@]+"${required[@]}"})
   done
   for app in $(bench --site "$site" list-apps 2>/dev/null | cut -d' ' -f1); do
