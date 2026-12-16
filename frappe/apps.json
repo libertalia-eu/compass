@@ -7,6 +7,6 @@
   { "url": "https://github.com/frappe/hrms", "branch": "v16.60.3" },
   { "url": "https://github.com/alyf-de/erpnext_germany", "branch": "v16.7.0" },
   { "url": "https://github.com/alyf-de/eu_einvoice", "branch": "v16.4.0" },
-  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.14.0" },
+  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.14.1" },
   { "url": "https://github.com/libertalia-eu/compass_admin", "branch": "v0.10.0" }
 ]
