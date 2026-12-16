@@ -1,0 +1,59 @@
+# The configuration of the customer (COMPASS REQ-112): the shared configuration of the customer repository (customer.env) and
+# the vault of the environment. The env file and the realm are rendered on the operator Mac into memory and written only on the
+# server; no plain-text secret is written on the Mac.
+- name: Require the customer repository and the vault of the environment
+  ansible.builtin.assert:
+    that:
+      - compass_customer_repo is defined
+      - compass_environment is defined and compass_environment in ['local', 'production']
+      - compass_secrets is defined and compass_secrets is mapping
+    fail_msg: >-
+      Run from a customer repository (customer/setup.sh init): its inventory sets compass_customer_repo and compass_environment,
+      and --vault-id <environment>@<source> opens the vault with compass_secrets.
+
+- name: Refuse an unencrypted secret or a development value in the customer repository (REQ-026, REQ-112)
+  ansible.builtin.command: "{{ role_path }}/../../../customer/setup.sh --check {{ compass_customer_repo }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+# The chosen modules (REQ-109): COMPOSE_FILE of customer.env (the check above refuses one without it), and the additions for a
+# server last. A name of a module that is not chosen gets no route, so it needs no DNS entry.
+- name: Read the Compose files of the chosen modules
+  ansible.builtin.set_fact:
+    compass_compose_files: "{{ lookup('ansible.builtin.ini', 'COMPOSE_FILE', type='properties', file=compass_customer_repo + '/customer.env').split(':') + ['compose.customer.yaml'] }}"
+
+- name: Render the env file and the realm from the shared configuration and the vault
+  ansible.builtin.command: "{{ role_path }}/../../../customer/setup.sh render {{ compass_customer_repo }} {{ compass_environment }} {{ item }} {{ compass_install_dir }}/config"
+  environment: "{{ compass_secrets | combine({'COMPASS_SECRET_KEYS': compass_secrets.keys() | join(' ')}) }}"
+  loop: [env, realm]
+  register: compass_rendered
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  no_log: true
+
+- name: Refuse a development value or modules that cannot run in the env file (REQ-026, REQ-109)
+  ansible.builtin.command: "{{ role_path }}/../../../customer/setup.sh --check /dev/stdin"
+  args:
+    stdin: "{{ compass_rendered.results[0].stdout }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  no_log: true
+
+- name: Create the folder of the configuration
+  ansible.builtin.file:
+    path: "{{ compass_install_dir }}/config"
+    state: directory
+    mode: "0755"
+
+- name: Write the env file and the realm of the customer
+  ansible.builtin.copy:
+    content: "{{ item.content }}\n"
+    dest: "{{ compass_install_dir }}/config/{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { content: "{{ compass_rendered.results[0].stdout }}", dest: customer.env, mode: "0600" }
+    - { content: "{{ compass_rendered.results[1].stdout }}", dest: realm-libertalia.json, mode: "0644" }
+  no_log: true

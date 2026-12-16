@@ -1,0 +1,77 @@
+# Customer system __NAME__
+
+The configuration of the COMPASS system of the customer __NAME__ (COMPASS REQ-112). `customer/setup.sh init` of `compass-stack`
+created this repository. Secrets are only here encrypted with Ansible Vault, one vault ID per environment.
+
+| Path | Content |
+| --- | --- |
+| `product/` | The product files: submodule of `compass-stack`, pinned to a release tag |
+| `customer.env` | Modules, product apps and other settings, the same for every environment; no secret |
+| `customer-image.json` | Own apps of the customer and the registry of its image (REQ-111) |
+| `branding/` | The look of the customer, if any (REQ-036) |
+| `environments/<environment>/inventory.yml` | Server and settings of `local` and `production`; no secret |
+| `environments/<environment>/group_vars/all/vault.yml` | Secrets of the environment, encrypted with the vault ID `<environment>` |
+| `environments/production/mail.env` | Mailboxes of the customer without their passwords, if any (REQ-066) |
+| `.forgejo/workflows/customer-image.yml`, `ci-slots.version` | CI: build the customer image, test it on a slot (REQ-121, REQ-123) |
+| `dev/coolify-ci/docker-compose.yaml` | Compose file of the slot test, generated from `customer.env` |
+
+## Vault passwords
+
+Each environment has its own password; the password of `local` does not open `production`. Keep each password in a file outside
+git (`chmod 600`) or in a password manager, and give it to Ansible as `--vault-id <environment>@<file or script>`. A script prints
+the password on stdout, for example `op read op://Customers/__NAME__-production/password`.
+
+- Check the repository: `product/customer/setup.sh --check . [--vault-id production@<source>]`
+- Show or change secrets: `ansible-vault view|edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`
+- The token of the registry of the customer image goes into the vault as `compass_registry_token: '<token>'` (outside
+  `compass_secrets`), its user as `compass_registry_user` into the inventory.
+- New secrets for one environment: `product/customer/setup.sh secrets . <environment> --vault-id <environment>@<source>`.
+  After a leak of a vault password this is not enough: see "Rotate the secrets" in `docs/customer-system.md` of COMPASS.
+
+## Deploy
+
+From the root of this repository, after `git submodule update --init`:
+
+```bash
+ANSIBLE_CONFIG=product/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml product/ansible/site.yml \
+  --vault-id production@<source>
+```
+
+Ansible writes the env file and the realm on the server from `customer.env` and the vault. No plain-text secret is written on
+the operator Mac. A new release: `git -C product fetch --tags && git -C product checkout <tag>`, commit, deploy.
+
+## CI
+
+A pull request builds the customer image, tests it on a slot and frees the slot; a merge to `main` builds the image the operator
+deploys. Without own apps in `customer-image.json` nothing is built and the product image of the pinned release runs. After a
+change of `COMPOSE_FILE` or `COMPASS_APPS`, or a new release, write the Compose file of the slot again and commit it:
+`ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml` (clone `compass-ci-slots` at the tag of
+`ci-slots.version` into `ci-slots/` first).
+
+The workflow needs these secrets and variables of the repository or its organization on Forgejo, and nothing else:
+
+| Secret | Content |
+| --- | --- |
+| `HCLOUD_TOKEN` | Token of the Hetzner project of the CI and its slots (read and write) |
+| `GHCR_PULL_TOKEN` | GitHub token with `read:packages` for the product image |
+| `COMPASS_GIT_TOKEN` | Read access to the private repositories of the own apps |
+| `REGISTRY_TOKEN` | Write access to the registry of `customer-image.json` |
+| `CI_SLOTS_DEPLOY_KEY` | Private read-only deploy key of `libertalia-eu/compass-ci-slots` |
+| `COOLIFY_TOKEN` | Token of the Coolify team of the slots, with the abilities `read`, `read:sensitive`, `write`, `deploy` and `delete`; the team owns the keys `COOLIFY_SERVER_KEY_UUID` and `SLOT_COOLIFY_KEY_UUID` |
+| `COMPASS_CI_SLOT_SSH_KEY` | Private key of `ci-slots/slot-exec.sh` on the slots |
+
+On Forgejo one token of a bot user with `read:repository` and `write:package` can be both `COMPASS_GIT_TOKEN` and
+`REGISTRY_TOKEN`, if the bot reads the app repositories and writes the packages of the customer organization.
+
+| Variable | Content |
+| --- | --- |
+| `GHCR_PULL_USER` | GitHub user of `GHCR_PULL_TOKEN` |
+| `REGISTRY_USER` | User of `REGISTRY_TOKEN` |
+| `SLOT_REGISTRY` | Host of the registry of `customer-image.json`, for example `git.example.org` |
+| `SLOT_GIT_URL` | SSH URL of this repository, for example `ssh://git@git.example.org:2222/acme/__NAME__.git` |
+| `SLOT_COOLIFY_KEY_UUID` | Uuid of the private key in Coolify whose public key is a read-only deploy key of this repository |
+| `COOLIFY_URL` | URL of Coolify |
+| `COOLIFY_SERVER_KEY_UUID` | Uuid of the private key in Coolify that reaches the slot servers |
+| `HCLOUD_SSH_KEY` | Name of the public key of that private key at Hetzner |
+| `COMPASS_CI_SLOT_SSH_PUBKEY` | Public key of `COMPASS_CI_SLOT_SSH_KEY` |
+| `TESTING_DOMAIN` | Domain of the slot host names; optional, default `libertalia.eu` |
