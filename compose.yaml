@@ -13,8 +13,8 @@ x-frappe: &frappe
     context: https://github.com/frappe/frappe_docker.git#v4.2.0
     dockerfile: images/layered/Containerfile
     args:
-      # shortcut: follows the branch version-16, because frappe/build and frappe/base have no common release tag; pin once they publish a v16.x.y release tag. a build logs the commit it followed (ci/frappe-image-tag.sh, COMPASS_REPORT_COMMITS=1), the tag does not change with it.
-      FRAPPE_BRANCH: version-16
+      # A release tag that frappe/frappe, frappe/build and frappe/base all publish (Docker Hub); move it to a newer common tag on purpose.
+      FRAPPE_BRANCH: v16.65.0
     secrets:
       - apps_json
   volumes:
