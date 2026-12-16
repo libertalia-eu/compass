@@ -17,4 +17,6 @@ fi
 apps_suffix=""
 [ "${COMPASS_APPS_SOURCE:-}" != upstream ] || apps_suffix="-upstream"
 export COMPASS_APPS_JSON="$PWD/frappe/apps$apps_suffix.json"
+COMPASS_APPS_JSON_SHA="$(shasum -a 256 "$COMPASS_APPS_JSON" | cut -d' ' -f1)"
+export COMPASS_APPS_JSON_SHA
 docker compose build "$@"
