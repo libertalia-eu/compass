@@ -524,10 +524,10 @@ old_secrets() {
   extra_secret_keys=""
   while IFS= read -r line; do
     [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || continue
-    key="${BASH_REMATCH[1]}"
+    key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
     is_secret_key "$key" || continue
     [[ " $generated_keys " != *" $key "* ]] && ! is_mailbox_password_key "$key" && [[ "$key" != COMPASS_NOREPLY_* ]] || continue
-    printf -v "$key" '%s' "${BASH_REMATCH[2]}"
+    printf -v "$key" '%s' "$value"
     extra_secret_keys="$extra_secret_keys $key"
   done <"$file"
 }
