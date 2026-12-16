@@ -199,9 +199,9 @@
     { "name": "Helpdesk Admin", "clientRoles": { "helpdesk": ["Helpdesk Admin"] } },
     { "name": "Raven Nutzer", "clientRoles": { "raven": ["Raven Nutzer"] } },
     { "name": "Raven Admin", "clientRoles": { "raven": ["Raven Admin"] } },
-    { "name": "ERPNext Nutzer", "clientRoles": { "erpnext": ["ERPNext Nutzer"] } },
+    { "name": "ERPNext User", "clientRoles": { "erpnext": ["ERPNext User"] } },
     { "name": "ERPNext Admin", "clientRoles": { "erpnext": ["ERPNext Admin"] } },
-    { "name": "HR Nutzer", "clientRoles": { "hrms": ["HR Nutzer"] } },
+    { "name": "HR User", "clientRoles": { "hrms": ["HR User"] } },
     { "name": "HR Admin", "clientRoles": { "hrms": ["HR Admin"] } },
     { "name": "Nextcloud Nutzer", "clientRoles": { "nextcloud": ["Nextcloud Nutzer"] } },
     { "name": "Nextcloud Admin", "clientRoles": { "nextcloud": ["Nextcloud Admin"] } },
@@ -252,17 +252,17 @@
       ],
       "erpnext": [
         {
-          "name": "ERPNext Nutzer",
+          "name": "ERPNext User",
           "description": "May sign in to ERPNext"
         },
         {
           "name": "ERPNext Admin",
-          "description": "Admin of ERPNext; includes ERPNext Nutzer",
+          "description": "Admin of ERPNext; includes ERPNext User",
           "composite": true,
           "composites": {
             "client": {
               "erpnext": [
-                "ERPNext Nutzer"
+                "ERPNext User"
               ]
             }
           }
@@ -270,17 +270,17 @@
       ],
       "hrms": [
         {
-          "name": "HR Nutzer",
+          "name": "HR User",
           "description": "May sign in to HR"
         },
         {
           "name": "HR Admin",
-          "description": "Admin of HR; includes HR Nutzer",
+          "description": "Admin of HR; includes HR User",
           "composite": true,
           "composites": {
             "client": {
               "hrms": [
-                "HR Nutzer"
+                "HR User"
               ]
             }
           }
