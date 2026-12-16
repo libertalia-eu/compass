@@ -122,7 +122,7 @@ install_apps() {
   done
   [ -n "${COMPASS_APPS:-}" ] || return 0
   # An app taken off the list stays and stays reachable: say so. The apps a listed app requires (required_apps) count as listed;
-  # an entry may name the repository too ("frappe/erpnext" in HRMS), the app is its last part.
+  # an entry may name the repository ("frappe/telephony", Helpdesk v16.3.0), the app is its last part.
   for app in "${apps[@]}"; do
     read -ra required <<<"$(sed -n 's/^required_apps *= *\[\(.*\)\]/\1/p' "apps/$app/$app/hooks.py" 2>/dev/null | tr -d "\"'," | sed 's#[^ ]*/##g')"
     apps+=(${required[@]+"${required[@]}"})
