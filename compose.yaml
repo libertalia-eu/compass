@@ -15,6 +15,9 @@ x-frappe: &frappe
     args:
       # A release tag that frappe/frappe, frappe/build and frappe/base all publish (Docker Hub); move it to a newer common tag on purpose.
       FRAPPE_BRANCH: v16.65.0
+      # The app list comes in as a secret, which is not part of the build cache: its hash (frappe/build.sh) makes a changed
+      # list rebuild the apps instead of reusing the cached ones.
+      CACHE_BUST: ${COMPASS_APPS_JSON_SHA:-}
     secrets:
       - apps_json
   volumes:
