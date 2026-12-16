@@ -54,19 +54,15 @@ The workflow needs these secrets and variables of the repository or its organiza
 | --- | --- |
 | `HCLOUD_TOKEN` | Token of the Hetzner project of the CI and its slots (read and write) |
 | `GHCR_PULL_TOKEN` | GitHub token with `read:packages` for the product image |
-| `COMPASS_GIT_TOKEN` | Read access to the private repositories of the own apps |
-| `REGISTRY_TOKEN` | Write access to the registry of `customer-image.json` |
+| `CI_BOT_TOKEN` | Token of the Forgejo bot user `ci-bot` with `read:repository` and `write:package`: the workflow reads the private repositories of the own apps with it (`COMPASS_GIT_TOKEN`) and writes the registry of `customer-image.json` (`REGISTRY_TOKEN`); the bot needs read access to the app repositories and write access to the packages of the customer organization |
 | `CI_SLOTS_DEPLOY_KEY` | Private read-only deploy key of `libertalia-eu/compass-ci-slots` |
 | `COOLIFY_TOKEN` | Token of the Coolify team of the slots, with the abilities `read`, `read:sensitive`, `write`, `deploy` and `delete`; the team owns the keys `COOLIFY_SERVER_KEY_UUID` and `SLOT_COOLIFY_KEY_UUID` |
 | `COMPASS_CI_SLOT_SSH_KEY` | Private key of `ci-slots/slot-exec.sh` on the slots |
 
-On Forgejo one token of a bot user with `read:repository` and `write:package` can be both `COMPASS_GIT_TOKEN` and
-`REGISTRY_TOKEN`, if the bot reads the app repositories and writes the packages of the customer organization.
-
 | Variable | Content |
 | --- | --- |
 | `GHCR_PULL_USER` | GitHub user of `GHCR_PULL_TOKEN` |
-| `REGISTRY_USER` | User of `REGISTRY_TOKEN` |
+| `REGISTRY_USER` | User of `CI_BOT_TOKEN`: `ci-bot` |
 | `SLOT_REGISTRY` | Host of the registry of `customer-image.json`, for example `git.example.org` |
 | `SLOT_GIT_URL` | SSH URL of this repository, for example `ssh://git@git.example.org:2222/acme/__NAME__.git` |
 | `SLOT_COOLIFY_KEY_UUID` | Uuid of the private key in Coolify whose public key is a read-only deploy key of this repository |
