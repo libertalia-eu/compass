@@ -149,15 +149,7 @@ setup_site() {
   # A new image brings new DocTypes and patches, but install-app only runs for an app the site lacks: a site made with an
   # older image (a slot, a customer system after an update) gets them here (REQ-047, the DocType Nextcloud Reference).
   drop_modules_removed_from_frappe "$site"
-  bench --site "$site" migrate
-
-  # The address the browser uses; Frappe builds the OAuth redirect address from it.
-  bench --site "$site" set-config host_name "https://$site"
-
-  # A new site starts with the scheduler off; the apps need their scheduled jobs (REQ-010), for example the
-  # search index of Helpdesk.
-  bench --site "$site" enable-scheduler
-
+  # The values of the site come before migrate: the setup of the apps in compass_admin (after_migrate, REQ-108) waits for them.
   # Keycloak is the only way in (REQ-004): no username/password login and no login link by email.
   bench --site "$site" execute frappe.db.set_single_value --args "['System Settings', 'disable_user_pass_login', 1]"
   bench --site "$site" execute frappe.db.set_single_value --args "['System Settings', 'login_with_email_link', 0]"
@@ -179,69 +171,25 @@ if os.environ["SETUP_TIMEZONE"] != "":
 # Frappe 16 has no Global Defaults (that DocType belongs to ERPNext): the default currency is a default value.
 frappe.db.set_default("currency", currency)
 frappe.db.set_value("Currency", currency, "enabled", 1)
-# The setup stages of ERPNext take the currency of the System Settings, not the default value.
-frappe.db.set_single_value("System Settings", "currency", currency)
-# CRM without a currency converts every amount to USD with a rate it fetches online (REQ-126); a currency set in CRM stays.
-if "crm" in frappe.get_installed_apps() and not frappe.db.get_single_value("FCRM Settings", "currency"):
-    frappe.db.set_single_value("FCRM Settings", "currency", currency)
-# ERPNext counts as set up only once it has a company (the next step, REQ-124).
-frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1 where app_name != 'erpnext'")
-frappe.db.commit()
-PYTHON
-  # ERPNext gets its company from the customer configuration with the stages of its setup wizard, which needs System Manager,
-  # a role no Keycloak group gives (REQ-102, REQ-124). Only once: a site with a company keeps it and its accounts, also when the
-  # configuration changed. The chart of accounts has no default, it is the customer's decision.
-  SETUP_COMPANY="${COMPASS_COMPANY_NAME:-}" SETUP_ABBR="${COMPASS_COMPANY_ABBR:-}" SETUP_CHART="${COMPASS_CHART_OF_ACCOUNTS:-}" \
-  SETUP_FY_START="${COMPASS_FISCAL_YEAR_START:-01-01}" run_console "$site" <<'PYTHON'
-import os
-from frappe.utils import add_days, add_years, getdate, nowdate
-if "erpnext" in frappe.get_installed_apps() and not frappe.db.count("Company"):
-    charts = {"SKR03": "SKR03 mit Kontonummern", "SKR04": "SKR04 mit Kontonummern"}
-    if os.environ["SETUP_CHART"] not in charts:
-        raise ValueError(f"COMPASS_CHART_OF_ACCOUNTS must be SKR03 or SKR04, not {os.environ['SETUP_CHART']!r}")
-    company = os.environ["SETUP_COMPANY"]
-    if not company:
-        raise ValueError("COMPASS_COMPANY_NAME is empty")
-    # The default abbreviation is the one the wizard proposes: the first letters of the words of the name.
-    abbr = os.environ["SETUP_ABBR"] or "".join(word[0] for word in company.split()).upper()
-    # The fiscal year that holds today, starting on the month and day of COMPASS_FISCAL_YEAR_START (MM-DD).
-    today = getdate(nowdate())
-    fy_start = getdate(f"{today.year}-{os.environ['SETUP_FY_START']}")
-    if fy_start > today:
-        fy_start = add_years(fy_start, -1)
-    frappe.db.set_value("Installed Application", {"app_name": "erpnext"}, "is_setup_complete", 0)
-    frappe.db.commit()
-    from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
-    setup_complete({"company_name": company, "company_abbr": abbr, "chart_of_accounts": charts[os.environ["SETUP_CHART"]],
-                    "fy_start_date": str(fy_start), "fy_end_date": str(add_days(add_years(fy_start, 1), -1))})
-    frappe.db.commit()
-elif "erpnext" in frappe.get_installed_apps():
-    # A site set up before this step: its company exists, so ERPNext counts as set up.
-    frappe.db.set_value("Installed Application", {"app_name": "erpnext"}, "is_setup_complete", 1)
-    frappe.db.commit()
-# The console runs an indented block only when a line follows it: without this line the step above would do nothing.
-frappe.db.commit()
-PYTHON
-  # CRM and ERPNext on one site: the integration of CRM is switched on once, so a deal in the status Won creates an ERPNext
-  # customer (REQ-124). Saving it creates Custom Fields, which needs System Manager, so Company Admin cannot do it. Once means:
-  # while CRM has no ERPNext company; a site where Sales Manager switched it off stays off.
-  run_console "$site" <<'PYTHON'
-if {"crm", "erpnext"} <= set(frappe.get_installed_apps()) and not frappe.db.get_single_value("ERPNext CRM Settings", "erpnext_company"):
-    frappe.db.set_single_value("CRM Settings", "enable_frappe_crm_data_synchronization", 1)
-    settings = frappe.get_single("ERPNext CRM Settings")
-    settings.update({"enabled": 1, "is_erpnext_in_different_site": 0, "erpnext_company": frappe.defaults.get_global_default("company"),
-                     "create_customer_on_status_change": 1, "deal_status": "Won"})
-    settings.save(ignore_permissions=True)
-    frappe.db.commit()
-# The console runs an indented block only when a line follows it.
+# An app with its own setup wizard (ERPNext) counts as set up once compass_admin set it up during migrate (REQ-108, REQ-124).
+frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1 where has_setup_wizard = 0 or app_name = 'frappe'")
 frappe.db.commit()
 PYTHON
   # The checks print what they saw when they fail: the console may end a failed step without a traceback.
-  setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
-  grep -qi true <<<"$setup_complete" || { printf 'is_setup_complete: %s\nconsole output of the step: %s\n' "$setup_complete" "$last_console_output" >&2; exit 1; }
   # The console exits 0 on a Python error: the currency must be set and enabled, else the value was bad.
   default_currency="$(bench --site "$site" execute frappe.db.get_default --args "['currency']" 2>&1)"
   grep -qF -- "${COMPASS_CURRENCY:-EUR}" <<<"$default_currency" || { printf 'default_currency: %s\nconsole output of the step: %s\n' "$default_currency" "$last_console_output" >&2; exit 1; }
+
+  bench --site "$site" migrate
+  setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
+  grep -qi true <<<"$setup_complete" || { printf 'is_setup_complete: %s\nconsole output of the step: %s\n' "$setup_complete" "$last_console_output" >&2; exit 1; }
+
+  # The address the browser uses; Frappe builds the OAuth redirect address from it.
+  bench --site "$site" set-config host_name "https://$site"
+
+  # A new site starts with the scheduler off; the apps need their scheduled jobs (REQ-010), for example the
+  # search index of Helpdesk.
+  bench --site "$site" enable-scheduler
 
   # The root of the site opens the overview of the apps (/start of compass_sso; Frappe 16 has no /apps), not the page "My Account" (REQ-008, REQ-032).
   bench --site "$site" execute frappe.db.set_single_value --args "['Website Settings', 'home_page', 'start']"
