@@ -3,6 +3,10 @@
   { "url": "https://github.com/frappe/crm", "branch": "version-16" },
   { "url": "https://github.com/frappe/helpdesk", "branch": "version-16" },
   { "url": "https://github.com/libertalia-eu/raven", "branch": "compass-v3.2.0-13" },
-  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.13.2" },
+  { "url": "https://github.com/frappe/erpnext", "branch": "version-16" },
+  { "url": "https://github.com/frappe/hrms", "branch": "version-16" },
+  { "url": "https://github.com/alyf-de/erpnext_germany", "branch": "version-16" },
+  { "url": "https://github.com/alyf-de/eu_einvoice", "branch": "version-16" },
+  { "url": "https://github.com/libertalia-eu/compass_sso", "branch": "v0.14.0" },
   { "url": "https://github.com/libertalia-eu/compass_admin", "branch": "v0.8.0" }
 ]
