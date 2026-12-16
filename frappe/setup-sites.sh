@@ -149,15 +149,7 @@ setup_site() {
   # A new image brings new DocTypes and patches, but install-app only runs for an app the site lacks: a site made with an
   # older image (a slot, a customer system after an update) gets them here (REQ-047, the DocType Nextcloud Reference).
   drop_modules_removed_from_frappe "$site"
-  bench --site "$site" migrate
-
-  # The address the browser uses; Frappe builds the OAuth redirect address from it.
-  bench --site "$site" set-config host_name "https://$site"
-
-  # A new site starts with the scheduler off; the apps need their scheduled jobs (REQ-010), for example the
-  # search index of Helpdesk.
-  bench --site "$site" enable-scheduler
-
+  # The values of the site come before migrate: the setup of the apps in compass_admin (after_migrate, REQ-108) waits for them.
   # Keycloak is the only way in (REQ-004): no username/password login and no login link by email.
   bench --site "$site" execute frappe.db.set_single_value --args "['System Settings', 'disable_user_pass_login', 1]"
   bench --site "$site" execute frappe.db.set_single_value --args "['System Settings', 'login_with_email_link', 0]"
@@ -179,15 +171,25 @@ if os.environ["SETUP_TIMEZONE"] != "":
 # Frappe 16 has no Global Defaults (that DocType belongs to ERPNext): the default currency is a default value.
 frappe.db.set_default("currency", currency)
 frappe.db.set_value("Currency", currency, "enabled", 1)
-frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
+# An app with its own setup wizard (ERPNext) counts as set up once compass_admin set it up during migrate (REQ-108, REQ-124).
+frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1 where has_setup_wizard = 0 or app_name = 'frappe'")
 frappe.db.commit()
 PYTHON
   # The checks print what they saw when they fail: the console may end a failed step without a traceback.
-  setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
-  grep -qi true <<<"$setup_complete" || { printf 'is_setup_complete: %s\nconsole output of the step: %s\n' "$setup_complete" "$last_console_output" >&2; exit 1; }
   # The console exits 0 on a Python error: the currency must be set and enabled, else the value was bad.
   default_currency="$(bench --site "$site" execute frappe.db.get_default --args "['currency']" 2>&1)"
   grep -qF -- "${COMPASS_CURRENCY:-EUR}" <<<"$default_currency" || { printf 'default_currency: %s\nconsole output of the step: %s\n' "$default_currency" "$last_console_output" >&2; exit 1; }
+
+  bench --site "$site" migrate
+  setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
+  grep -qi true <<<"$setup_complete" || { printf 'is_setup_complete: %s\nconsole output of the step: %s\n' "$setup_complete" "$last_console_output" >&2; exit 1; }
+
+  # The address the browser uses; Frappe builds the OAuth redirect address from it.
+  bench --site "$site" set-config host_name "https://$site"
+
+  # A new site starts with the scheduler off; the apps need their scheduled jobs (REQ-010), for example the
+  # search index of Helpdesk.
+  bench --site "$site" enable-scheduler
 
   # The root of the site opens the overview of the apps (/start of compass_sso; Frappe 16 has no /apps), not the page "My Account" (REQ-008, REQ-032).
   bench --site "$site" execute frappe.db.set_single_value --args "['Website Settings', 'home_page', 'start']"

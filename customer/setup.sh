@@ -158,6 +158,12 @@ apps_check() {
   done
 }
 
+# erpnext_check <file> <apps> <chart>: ERPNext needs the chart of accounts the customer chose, there is no default (REQ-124).
+erpnext_check() {
+  [[ " $2 " == *" erpnext "* ]] || return 0
+  case "$3" in SKR03 | SKR04) ;; *) die "$1: ERPNext needs COMPASS_CHART_OF_ACCOUNTS=SKR03 or SKR04, the chart of accounts the customer chose (REQ-124)" ;; esac
+}
+
 # check_env_file <env-file>: refuse a configuration that holds a development value (REQ-026). The file is read once, so it may
 # be /dev/stdin.
 check_env_file() {
@@ -185,6 +191,7 @@ check_env_file() {
   if [ -n "$rag_image" ]; then
     case "${rag_image##*/}" in *:latest | *:) die "$file: COMPASS_RAG_IMAGE needs a version tag, not latest (REQ-086)" ;; *:*) ;; *) die "$file: COMPASS_RAG_IMAGE has no tag (REQ-086)" ;; esac
   fi
+  erpnext_check "$file" "$(sed -n 's/^COMPASS_APPS=//p' <<<"$content" | tr -d "'\"")" "$(sed -n 's/^COMPASS_CHART_OF_ACCOUNTS=//p' <<<"$content" | tr -d "'\"")"
   # The realm file of the configuration carries no development value either.
   realm="$(sed -n 's/^KEYCLOAK_REALM_FILE=//p' <<<"$content")"
   if [ -n "$realm" ] && [ -f "$realm" ] && grep -q '"dev-' "$realm"; then
@@ -241,6 +248,7 @@ shared_read() {
   done <"$file"
   # shellcheck disable=SC2086 # one word per app
   apps_check $apps
+  erpnext_check "$file" "$apps" "$(sed -n 's/^COMPASS_CHART_OF_ACCOUNTS=//p' <<<"$shared_lines" | tr -d "'\"")"
   branding_env="$dir/branding/branding-$name.env"
   branding_file=""
   if [ -f "$branding_env" ]; then
