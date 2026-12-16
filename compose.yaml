@@ -212,6 +212,12 @@ services:
       COMPASS_TIMEZONE: ${COMPASS_TIMEZONE:-}
       COMPASS_CURRENCY: ${COMPASS_CURRENCY:-EUR}
       COMPASS_COMPANY_NAME: ${COMPASS_COMPANY_NAME:-Libertalia}
+      # The company of ERPNext (REQ-124): its abbreviation (default the first letters of the name), the chart of accounts SKR03
+      # or SKR04 (no default: the customer chooses, customer/setup.sh --check refuses ERPNext without it) and the first day of
+      # the fiscal year as MM-DD.
+      COMPASS_COMPANY_ABBR: ${COMPASS_COMPANY_ABBR:-}
+      COMPASS_CHART_OF_ACCOUNTS: ${COMPASS_CHART_OF_ACCOUNTS:-}
+      COMPASS_FISCAL_YEAR_START: ${COMPASS_FISCAL_YEAR_START:-01-01}
       # One public channel for everyone in the Raven workspace; the name works in German and English.
       COMPASS_DEFAULT_CHANNEL: ${COMPASS_DEFAULT_CHANNEL:-coffee-station}
       # The mailboxes support@, sales@ and no-reply@ (REQ-033, REQ-066) as one JSON list with their servers. "dev" means the
@@ -219,7 +225,8 @@ services:
       # below; a customer system sets the list (customer/setup.sh --mail, REQ-056) or leaves it empty for no mailbox at all.
       COMPASS_MAILBOXES: ${COMPASS_MAILBOXES-}
       COMPASS_MAIL_PASSWORD: ${COMPASS_MAIL_PASSWORD-}
-      # The product apps of the site (REQ-110), for example "crm raven"; empty means all apps of the image.
+      # The product apps of the site (REQ-110), for example "crm raven"; empty means all apps of the image except ERPNext and its
+      # apps, which come only when named (REQ-124).
       COMPASS_APPS: ${COMPASS_APPS-}
     volumes:
       - frappe-sites:/home/frappe/frappe-bench/sites

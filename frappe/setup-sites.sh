@@ -179,8 +179,43 @@ if os.environ["SETUP_TIMEZONE"] != "":
 # Frappe 16 has no Global Defaults (that DocType belongs to ERPNext): the default currency is a default value.
 frappe.db.set_default("currency", currency)
 frappe.db.set_value("Currency", currency, "enabled", 1)
-frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
+# The setup stages of ERPNext take the currency of the System Settings, not the default value.
+frappe.db.set_single_value("System Settings", "currency", currency)
+# ERPNext counts as set up only once it has a company (the next step, REQ-124).
+frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1 where app_name != 'erpnext'")
 frappe.db.commit()
+PYTHON
+  # ERPNext gets its company from the customer configuration with the stages of its setup wizard, which needs System Manager,
+  # a role no Keycloak group gives (REQ-102, REQ-124). Only once: a site with a company keeps it and its accounts, also when the
+  # configuration changed. The chart of accounts has no default, it is the customer's decision.
+  SETUP_COMPANY="${COMPASS_COMPANY_NAME:-}" SETUP_ABBR="${COMPASS_COMPANY_ABBR:-}" SETUP_CHART="${COMPASS_CHART_OF_ACCOUNTS:-}" \
+  SETUP_FY_START="${COMPASS_FISCAL_YEAR_START:-01-01}" run_console "$site" <<'PYTHON'
+import os
+from frappe.utils import add_days, add_years, getdate, nowdate
+if "erpnext" in frappe.get_installed_apps() and not frappe.db.count("Company"):
+    charts = {"SKR03": "SKR03 mit Kontonummern", "SKR04": "SKR04 mit Kontonummern"}
+    if os.environ["SETUP_CHART"] not in charts:
+        raise ValueError(f"COMPASS_CHART_OF_ACCOUNTS must be SKR03 or SKR04, not {os.environ['SETUP_CHART']!r}")
+    company = os.environ["SETUP_COMPANY"]
+    if not company:
+        raise ValueError("COMPASS_COMPANY_NAME is empty")
+    # The default abbreviation is the one the wizard proposes: the first letters of the words of the name.
+    abbr = os.environ["SETUP_ABBR"] or "".join(word[0] for word in company.split()).upper()
+    # The fiscal year that holds today, starting on the month and day of COMPASS_FISCAL_YEAR_START (MM-DD).
+    today = getdate(nowdate())
+    fy_start = getdate(f"{today.year}-{os.environ['SETUP_FY_START']}")
+    if fy_start > today:
+        fy_start = add_years(fy_start, -1)
+    frappe.db.set_value("Installed Application", {"app_name": "erpnext"}, "is_setup_complete", 0)
+    frappe.db.commit()
+    from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
+    setup_complete({"company_name": company, "company_abbr": abbr, "chart_of_accounts": charts[os.environ["SETUP_CHART"]],
+                    "fy_start_date": str(fy_start), "fy_end_date": str(add_days(add_years(fy_start, 1), -1))})
+    frappe.db.commit()
+elif "erpnext" in frappe.get_installed_apps():
+    # A site set up before this step: its company exists, so ERPNext counts as set up.
+    frappe.db.set_value("Installed Application", {"app_name": "erpnext"}, "is_setup_complete", 1)
+    frappe.db.commit()
 PYTHON
   # The checks print what they saw when they fail: the console may end a failed step without a traceback.
   setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
