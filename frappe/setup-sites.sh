@@ -181,6 +181,9 @@ frappe.db.set_default("currency", currency)
 frappe.db.set_value("Currency", currency, "enabled", 1)
 # The setup stages of ERPNext take the currency of the System Settings, not the default value.
 frappe.db.set_single_value("System Settings", "currency", currency)
+# CRM without a currency converts every amount to USD with a rate it fetches online (REQ-126); a currency set in CRM stays.
+if "crm" in frappe.get_installed_apps() and not frappe.db.get_single_value("FCRM Settings", "currency"):
+    frappe.db.set_single_value("FCRM Settings", "currency", currency)
 # ERPNext counts as set up only once it has a company (the next step, REQ-124).
 frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1 where app_name != 'erpnext'")
 frappe.db.commit()
@@ -216,6 +219,22 @@ elif "erpnext" in frappe.get_installed_apps():
     # A site set up before this step: its company exists, so ERPNext counts as set up.
     frappe.db.set_value("Installed Application", {"app_name": "erpnext"}, "is_setup_complete", 1)
     frappe.db.commit()
+# The console runs an indented block only when a line follows it: without this line the step above would do nothing.
+frappe.db.commit()
+PYTHON
+  # CRM and ERPNext on one site: the integration of CRM is switched on once, so a deal in the status Won creates an ERPNext
+  # customer (REQ-124). Saving it creates Custom Fields, which needs System Manager, so Company Admin cannot do it. Once means:
+  # while CRM has no ERPNext company; a site where Sales Manager switched it off stays off.
+  run_console "$site" <<'PYTHON'
+if {"crm", "erpnext"} <= set(frappe.get_installed_apps()) and not frappe.db.get_single_value("ERPNext CRM Settings", "erpnext_company"):
+    frappe.db.set_single_value("CRM Settings", "enable_frappe_crm_data_synchronization", 1)
+    settings = frappe.get_single("ERPNext CRM Settings")
+    settings.update({"enabled": 1, "is_erpnext_in_different_site": 0, "erpnext_company": frappe.defaults.get_global_default("company"),
+                     "create_customer_on_status_change": 1, "deal_status": "Won"})
+    settings.save(ignore_permissions=True)
+    frappe.db.commit()
+# The console runs an indented block only when a line follows it.
+frappe.db.commit()
 PYTHON
   # The checks print what they saw when they fail: the console may end a failed step without a traceback.
   setup_complete="$(bench --site "$site" execute frappe.is_setup_complete 2>&1)"
