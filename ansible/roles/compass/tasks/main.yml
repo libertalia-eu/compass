@@ -2,24 +2,13 @@
   ansible.builtin.assert:
     that:
       - compass_release is defined
-      - compass_customer_env is defined
-      - compass_customer_realm is defined
       - compass_host_suffix is defined and compass_host_suffix.startswith('.')
       - compass_acme_email is defined
       - compass_public_ip is defined
-    fail_msg: "Set compass_release (git ref), compass_customer_env, compass_customer_realm, compass_host_suffix (for example .kunde.de) and compass_acme_email."
+    fail_msg: "Set compass_release (git ref), compass_host_suffix (for example .kunde.de), compass_acme_email and compass_public_ip."
 
-- name: Refuse a configuration with a development value or modules that cannot run (REQ-026, REQ-109)
-  ansible.builtin.command: "{{ playbook_dir }}/../customer/setup.sh --check {{ compass_customer_env }}"
-  delegate_to: localhost
-  become: false
-  changed_when: false
-
-# The chosen modules (REQ-109): COMPOSE_FILE of the customer file (customer/setup.sh --check above refuses one without it), and the
-# additions for a server last. A name of a module that is not chosen gets no route, so it needs no DNS entry.
-- name: Read the Compose files of the chosen modules
-  ansible.builtin.set_fact:
-    compass_compose_files: "{{ lookup('ansible.builtin.ini', 'COMPOSE_FILE', type='properties', file=compass_customer_env).split(':') + ['compose.customer.yaml'] }}"
+- name: Write the configuration of the customer (REQ-112)
+  ansible.builtin.include_tasks: configuration.yml
 
 - name: Every name of the system points to the server (Let's Encrypt asks for a certificate right at the start)
   ansible.builtin.command: python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' {{ item }}{{ compass_host_suffix }}
@@ -94,16 +83,6 @@
     compass_frappe_image: >-
       {{ compass_customer_image_ref.stdout if compass_customer_image is defined
          else compass_registry + '/compass-frappe:' + compass_frappe_tag.stdout }}
-
-- name: Copy the customer configuration
-  ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "{{ compass_install_dir }}/config/{{ item.dest }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - { src: "{{ compass_customer_env }}", dest: customer.env, mode: "0600" }
-    - { src: "{{ compass_customer_realm }}", dest: realm-libertalia.json, mode: "0644" }
-  no_log: true
 
 - name: Copy the look of the customer (REQ-036)
   ansible.builtin.include_tasks: branding.yml

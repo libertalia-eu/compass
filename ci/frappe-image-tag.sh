@@ -4,7 +4,7 @@
 # tag, so the CI builds one image per distinct set of inputs. COMPASS_APPS_JSON and COMPASS_COMPOSE_FILE replace the
 # files (the tests use them). COMPASS_APPS_SOURCE=upstream builds from frappe/apps-upstream.json (apps that follow a branch such as
 # develop) instead of the pinned frappe/apps.json (REQ-069). The tag needs no network: it hashes the files only. With
-# COMPASS_REPORT_COMMITS=1 the script also prints, on stderr, the commit that FRAPPE_BRANCH and every branch (not tag) in the
+# COMPASS_REPORT_COMMITS=1 the script also prints, on stderr, the commit that FRAPPE_BRANCH (when not a tag) and every branch (not tag) in the
 # apps file resolve to on GitHub, so a build log records what it followed; a failed lookup only warns.
 # Not hashed: the workflow and this script themselves, so changing them reuses the image.
 set -euo pipefail
@@ -24,7 +24,7 @@ frappe_path="$(sed -n 's/^ *FRAPPE_PATH: \(.*\)$/\1/p' "$compose_file" | head -n
 if [ "${COMPASS_REPORT_COMMITS:-}" = 1 ]; then
   # A tag (v1.2.3, compass-…) or commit is fixed; only a branch needs resolving.
   report() { echo "followed $1 $2 -> $(git ls-remote "$1" "refs/heads/$2" | cut -f1 | grep . || echo unresolved)" >&2; }
-  report "https://github.com/${frappe_path:-frappe/frappe}" "$frappe_branch"
+  [[ "$frappe_branch" =~ ^(v?[0-9]|[0-9a-f]{40}$) ]] || report "https://github.com/${frappe_path:-frappe/frappe}" "$frappe_branch"
   jq -r '.[] | select(.branch | test("^(v?[0-9]|compass-|[0-9a-f]{40}$)") | not) | .url + " " + .branch' "$apps_json" |
     while read -r url branch; do report "$url" "$branch"; done
 fi
