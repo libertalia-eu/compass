@@ -1,0 +1,334 @@
+# Set up and operate a customer system
+
+This guide takes you from `git clone` of `compass-stack` to a running customer system. You need no access to other
+repositories of Libertalia. Only the optional CI of a customer repository needs more (see [CI](#ci-optional)).
+
+A customer system runs on one Linux server of the customer. Its configuration is a **customer repository**: a private git
+repository that you keep, one per customer. It holds the settings without secrets, and the secrets encrypted with Ansible Vault.
+The product files of `compass-stack` are a submodule of it, pinned to a release tag.
+
+## Prerequisites
+
+On your machine (the operator machine, macOS or Linux):
+
+- `git`, `bash`, `jq`, `openssl`
+- Ansible (`ansible-playbook`, `ansible-vault`)
+- An SSH key that the server accepts for `root`
+
+For each customer:
+
+- A server with Ubuntu 26.04 or AlmaLinux 10, reachable over SSH, with a public IPv4 address. Ports 22, 80 and 443 must be
+  reachable from the internet.
+- A DNS domain. You choose a host suffix, for example `.acme.example`. The names `auth`, `team`, `crm`, `support`, `chat` in
+  front of it, plus `cloud` (module `nextcloud`) and `office` (module `eurooffice`), must point to the server. A wildcard record
+  `*.acme.example` is the simplest way.
+- Optional: mailboxes for Helpdesk, CRM and the system mails, an S3 bucket for backups.
+
+The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them without a login.
+
+## 1. Get the product files
+
+```bash
+git clone --branch <release tag> https://github.com/libertalia-eu/compass-stack
+cd compass-stack
+```
+
+Use a release tag (`vMAJOR.MINOR.PATCH`). `init` pins the customer repository to the tag of this checkout.
+
+## 2. Create the customer repository
+
+Choose one vault password for each environment, `local` and `production`. Keep each password in a file outside git
+(`chmod 600`) or in a password manager. Never use the same password for both: `init` refuses it.
+
+```bash
+customer/setup.sh init acme ~/customers/acme --registry registry.example.org/acme \
+  --vault-id local@~/.config/compass/acme-local.pass \
+  --vault-id production@~/.config/compass/acme-production.pass \
+  --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven"
+```
+
+A `--vault-id` is `<environment>@<file or script>`. A script prints the password on stdout, for example
+`op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password.
+
+| Option | Meaning |
+| --- | --- |
+| `<name>` | The customer name: lowercase letters, digits and dashes |
+| `<directory>` | An empty or new folder for the customer repository |
+| `--registry <host/path>` | Where the image with own apps of the customer goes (see [Own apps](#own-apps)). Give it also without own apps. |
+| `--release <tag>` | Another release than the tag of this checkout |
+| `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
+| `--rag` | Adds the module `compass-rag` |
+| `--apps "<app> ..."` | The product apps. Default: all apps except ERPNext and its apps. |
+| `--branding <file>` | The look of the customer, from `branding/branding.env.example` |
+| `--mail <file>` | The mailboxes of the customer, from `customer/mail.env.example`. They go to `production` only. |
+| `--from <env file>` | Moves a customer that has an env file of `setup.sh <name>` into a customer repository and keeps its secrets |
+| `--ci` | Also writes the CI workflow (see [CI](#ci-optional)) |
+
+`init` writes:
+
+| Path | Content |
+| --- | --- |
+| `product/` | The submodule `compass-stack` at the release tag |
+| `customer.env` | Modules (`COMPOSE_FILE`), product apps (`COMPASS_APPS`) and other settings, the same for every environment. No secret. |
+| `customer-image.json` | The own apps of the customer and the registry of their image |
+| `branding/` | The look, with `--branding` |
+| `environments/<environment>/inventory.yml` | Server and settings of `local` and `production`. No secret. |
+| `environments/<environment>/group_vars/all/vault.yml` | The generated secrets of the environment, encrypted with the vault ID `<environment>` |
+| `environments/production/mail.env` | The mailboxes without their passwords, with `--mail` |
+
+Each environment gets its own generated secrets, for all modules, also for modules that you did not choose. So you can add a
+module later without new secrets (see [Add a module](#add-a-module)).
+
+`local` is a Linux server or virtual machine of the operator, to try the customer configuration. `production` is the server of
+the customer.
+
+### Modules
+
+The base is `compose.yaml`: Traefik, Keycloak (sign-in) and Frappe (the apps). Each module is one more Compose file:
+
+| Module | File | Needs | Host name |
+| --- | --- | --- | --- |
+| `nextcloud` | `compose.nextcloud.yaml` | | `cloud.` |
+| `eurooffice` | `compose.eurooffice.yaml` | `nextcloud` | `office.` |
+| `backup` | `compose.backup.yaml` | | |
+| `compass-rag` | `compose.compass-rag.yaml` | | |
+
+Without `nextcloud` the apps show no Nextcloud entry, and Traefik has no route `cloud.`. The same applies to `office.` without
+`eurooffice`.
+
+### Product apps
+
+The product apps are the ones in `frappe/apps.json` of the release: `telephony`, `crm`, `helpdesk`, `raven`, `erpnext`, `hrms`,
+`erpnext_germany` and `eu_einvoice`. `compass_sso` and `compass_admin` are always installed. Frappe installs the apps that an
+app needs: Helpdesk brings Telephony.
+
+- Only an installed app gets its host name (`crm.`, `support.`, `chat.`) and its certificate.
+- To add an app later, add it to `COMPASS_APPS` in `customer.env` and deploy. The next start installs it.
+- An app that you remove from the list stays on the site, because removal deletes its data. To remove it, make a backup, then
+  run `docker compose exec frappe-backend bench --site <site> uninstall-app <app>` on the server, then remove the roles of its
+  client from all users in Keycloak.
+
+### ERPNext
+
+ERPNext comes only when `--apps` names it or one of its apps:
+
+- `erpnext`: accounting, selling, buying and stock
+- `hrms`: Frappe HR, with employees, leave and payroll
+- `erpnext_germany`: German reports, the EU VAT ID check, gapless numbering, the GDPdU export
+- `eu_einvoice`: XRechnung and ZUGFeRD invoices
+
+ERPNext gets its company at the first start from `customer.env`. Ask the customer for these values before the first deploy:
+
+| Key in `customer.env` | Value | Default |
+| --- | --- | --- |
+| `COMPASS_CHART_OF_ACCOUNTS` | `SKR03` or `SKR04`, as the customer and the tax adviser chose | none: `--check` refuses ERPNext without it |
+| `COMPASS_COMPANY_NAME` | The legal name of the company | `Libertalia` |
+| `COMPASS_COMPANY_ABBR` | The abbreviation that ERPNext adds to account names | the first letters of the name |
+| `COMPASS_FISCAL_YEAR_START` | The first day of the fiscal year, `MM-DD` | `01-01` |
+
+The company is created once. A later change of these values does not change it: change the company in ERPNext.
+
+With CRM installed, a deal in the status Won creates an ERPNext customer. The group CRM Admin can switch this off in the ERPNext
+settings of CRM. CRM gets the currency of `COMPASS_CURRENCY` when it has none.
+
+## 3. Fill in the inventories
+
+Edit `environments/<environment>/inventory.yml` of each environment:
+
+| Key | Value |
+| --- | --- |
+| `ansible_host`, `compass_public_ip` | The public IPv4 address of the server |
+| `ansible_user` | `root`, with your SSH key |
+| `compass_host_suffix` | The host suffix, for example `.acme.example` |
+| `compass_acme_email` | The email address for Let's Encrypt |
+| `compass_auto_reboot`, `compass_auto_reboot_hour` | Optional: restart at night when an update needs it (default: no restart) |
+| `compass_customer_branding_env` | Set by `init --branding` |
+| `compass_registry_user` | Only for an image with own apps: the user of its registry |
+
+## 4. Check the repository
+
+```bash
+cd ~/customers/acme
+product/customer/setup.sh --check . --vault-id production@~/.config/compass/acme-production.pass
+```
+
+`--check` refuses a secret that is not encrypted with the vault ID of its environment, any development value of the product,
+a choice of modules that cannot run, and ERPNext without a chart of accounts. With `--vault-id` it also checks the vault of
+that environment. Then commit the repository and push it to a private git server.
+
+## 5. Deploy
+
+Before the first run, the DNS names must point to the server. From the root of the customer repository:
+
+```bash
+git submodule update --init
+ANSIBLE_CONFIG=product/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml product/ansible/site.yml \
+  --vault-id production@~/.config/compass/acme-production.pass
+```
+
+The playbook:
+
+1. Hardens the server: SSH with keys only, a firewall with 22, 80 and 443 open, fail2ban (five failures in ten minutes lock an
+   address out for one hour), automatic security updates of the operating system.
+2. Installs Docker and copies the product files of the release to the server. The server fetches nothing from GitHub except the
+   images.
+3. Checks the customer repository with `setup.sh --check`, writes the env file and the Keycloak realm on the server from
+   `customer.env` and the vault, and starts the system. No plain-text secret is written on your machine.
+4. Runs smoke tests over HTTPS (realm, Nextcloud, Frappe, redirect from HTTP, no test users) and a port scan from outside that
+   requires that only 22, 80 and 443 answer.
+
+Traefik gets the certificates from Let's Encrypt (HTTP-01 over port 80). `compass_acme_ca` in the inventory selects the staging
+server of Let's Encrypt for a test.
+
+The admin passwords of Keycloak, Nextcloud and Frappe are in the vault:
+`ansible-vault view --vault-id production@<source> environments/production/group_vars/all/vault.yml`. Agree with the customer
+who gets administrator access.
+
+### A new release
+
+```bash
+git -C product fetch --tags && git -C product checkout <tag>
+git commit -am "Update to <tag>"
+```
+
+Then deploy again.
+
+## Add a module
+
+```bash
+product/customer/setup.sh modules . "nextcloud eurooffice backup" \
+  --vault-id local@<source> --vault-id production@<source>
+```
+
+Give the complete list of modules. The command:
+
+- refuses an unknown module and `eurooffice` without `nextcloud`, and then changes nothing;
+- writes `COMPOSE_FILE` in `customer.env`;
+- keeps every secret of every vault. A vault with `--vault-id` gets only the generated secrets that it does not have yet;
+- runs `--check` and prints the next steps.
+
+Then add the DNS names of the new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag`
+is the same as the module `compass-rag`.
+
+Do not use `setup.sh secrets` to add a module: it generates all secrets again, and a running system keeps the old ones.
+
+To remove a module, give the list without it. Its data stays in its Docker volumes on the server.
+
+## Other settings
+
+Set these in `customer.env` when the default does not fit:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `COMPASS_CURRENCY` | The currency of CRM and ERPNext | `EUR` |
+| `NEXTCLOUD_BINLOG_EXPIRE_SECONDS` | How long the database of Nextcloud keeps its binary logs | `604800` (7 days) |
+
+## Mailboxes
+
+Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`. Every mailbox is optional: without its
+address, nothing is sent or fetched for it.
+
+- `SUPPORT_*`: Helpdesk fetches it by IMAP into tickets and answers by SMTP.
+- `SALES_*`: CRM fetches it by IMAP into leads.
+- `NOREPLY_*`: the sender of the system mails (password reset, notifications).
+
+The passwords go into the vault of `production`, the rest into `environments/production/mail.env`.
+
+## Branding
+
+Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`. The sign-in
+page, Nextcloud and the apps then show the look of the customer.
+
+## Backup and restore
+
+The module `backup` backs up every night (default `0 2 * * *`) the databases of Keycloak, Frappe and Nextcloud and the volumes of
+Nextcloud and Frappe. Set in `customer.env`:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `COMPASS_BACKUP_SCHEDULE` | Cron expression with five fields | `0 2 * * *` |
+| `COMPASS_BACKUP_TARGET` | `/backups` (Docker volume `backups`, or a folder of the host with `COMPASS_BACKUP_DIR=/path`) or `s3://bucket/prefix` | `/backups` |
+| `COMPASS_BACKUP_S3_ENDPOINT`, `COMPASS_BACKUP_S3_REGION` | The S3 endpoint and the optional region | |
+| `COMPASS_BACKUP_KEEP` | Number of backups to keep | `7` |
+
+The S3 keys `COMPASS_BACKUP_S3_KEY_ID` and `COMPASS_BACKUP_S3_KEY` are secrets. Add them to the vault of the environment:
+`ansible-vault edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`, below
+`compass_secrets:`. You create the bucket.
+
+**Backups are not encrypted.** Whoever reads the bucket reads password hashes and secrets. `--check` warns for an S3 target.
+
+A backup is complete when its last file `COMPLETE` is there. A failed run does not touch the last good backup. On the server, in
+the folder of the product files:
+
+```bash
+docker compose --env-file <env file> exec backup sh /backup/backup.sh backup   # back up now
+docker compose --env-file <env file> exec backup sh /backup/backup.sh list     # list the backups
+product/backup/restore.sh <env file> [<id>|latest]                             # restore
+```
+
+Restore on a system with the same env file (the same passwords). The restore stops the apps, replaces the databases and volumes
+and starts them again.
+
+## Own apps
+
+Own Frappe apps of a customer go into a customer image: the product image of the release plus these apps. List them in
+`customer-image.json`:
+
+```json
+{
+  "customer": "acme",
+  "registry": "registry.example.org/acme",
+  "apps": [{ "url": "https://git.example.org/acme/acme_app", "branch": "v1.2.0" }]
+}
+```
+
+Build and push the image on a machine with Docker:
+
+```bash
+docker login registry.example.org
+COMPASS_GIT_TOKEN=<read token of the app repositories> product/frappe/customer-image.sh customer-image.json
+```
+
+- The tag is `<registry>/compass-frappe:<release>-<customer>-<hash>`. After a new release, build again.
+- Without own apps, nothing is built and the server runs the product image.
+- The token reaches the build only as a BuildKit secret. It is in no image layer and no log.
+- The product image has no C compiler: an app that needs one for a Python package cannot be built this way.
+
+For the deploy, set `compass_registry_user` in the inventory and `compass_registry_token: '<token>'` in the vault (outside
+`compass_secrets`), so the server can pull the customer image.
+
+## Rotate the secrets
+
+Git keeps every old encrypted copy of a vault. If a vault password leaks, `ansible-vault rekey` is not enough: the secrets
+themselves must change.
+
+1. Choose a new vault password for the environment.
+2. Change the mailbox passwords at the mail provider, and the S3 keys and registry tokens at their provider.
+3. `product/customer/setup.sh secrets . <environment> --vault-id <environment>@<new source> [--mail <file>]` writes new generated
+   secrets. Add the S3 keys and `compass_registry_token` again with `ansible-vault edit`.
+4. The services keep some secrets from the first start: the database passwords, the admins of Keycloak, Nextcloud and Frappe,
+   and the client secrets in the realm. Set each new value in its service before the deploy. This step is not tested.
+5. Deploy, and commit the new vault.
+
+## Run without a server
+
+`customer/setup.sh <name> [<directory>]` writes an env file and a realm with new secrets (default folder
+`~/.local/share/compass/customer-<name>/`), with the same options `--modules`, `--apps`, `--rag`, `--branding` and `--mail`.
+Start the system with Docker Compose in the folder of the product files and check it:
+
+```bash
+docker compose --env-file <directory>/compass-<name>.env up -d --wait
+customer/setup.sh --check <directory>/compass-<name>.env
+```
+
+This env file holds no secret of a module that you did not choose. To move such a customer into a customer repository, use
+`init --from`.
+
+## CI (optional)
+
+`init --ci` also writes a Forgejo workflow that builds the customer image on a pull request, tests it on a temporary test
+server, and builds it again on a merge to `main`. This CI uses the test infrastructure of Libertalia (Coolify, Hetzner) and
+the private repository `libertalia-eu/compass-ci-slots`. Ask Libertalia for access. `init --ci` stops with an error without it.
+The `README.md` of the customer repository lists the secrets and variables of the workflow.
+
+Without `--ci`, build the customer image as in [Own apps](#own-apps).

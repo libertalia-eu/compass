@@ -1,5 +1,5 @@
 # The slot tooling, which the CI clones at the tag of ci-slots.version.
 /ci-slots/
-# A vault password never goes into the repository (REQ-112): keep it outside, or in a password manager.
+# A vault password never goes into the repository: keep it outside, or in a password manager.
 *.vault-pass
 .vault-pass*
