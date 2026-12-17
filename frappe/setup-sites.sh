@@ -130,7 +130,7 @@ install_apps() {
   for app in $(bench --site "$site" list-apps 2>/dev/null | cut -d' ' -f1); do
     case " frappe compass_sso compass_admin ${apps[*]} ${customer_apps[*]-} " in *" $app "*) continue ;; esac
     echo "warning: $app is installed but not in COMPASS_APPS; it stays reachable at /$app." \
-      "Remove it after a backup: bench --site $site uninstall-app $app (docs/customer-system.md)" >&2
+      "Remove it after a backup: bench --site $site uninstall-app $app (docs/operator.md)" >&2
   done
 }
 

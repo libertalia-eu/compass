@@ -9,12 +9,14 @@
 #
 #   customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]...
 #                     [--modules "<module> ..."] [--apps "<app> ..."] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]
+#                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule product/ at <tag> (default: the tag of this
 #                                                checkout), customer.env (modules, apps and settings, no secret),
-#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes), the
-#                                                CI workflow of the customer image and the Compose file of its slot test
-#                                                (REQ-121, REQ-123), and per environment environments/<environment>/inventory.yml and
+#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes), with
+#                                                --ci the CI workflow of the customer image and the Compose file of its slot test
+#                                                (REQ-121, REQ-123; needs the private slot tooling compass-ci-slots, COMPASS
+#                                                REQ-127), and per environment environments/<environment>/inventory.yml and
 #                                                group_vars/all/vault.yml with its generated secrets, encrypted with the vault ID
 #                                                <environment>. A --vault-id names where the password of one environment comes
 #                                                from (a file outside git or a password manager script, as ansible-vault takes it);
@@ -25,8 +27,12 @@
 #                                                that customer again.
 #   customer/setup.sh secrets <directory> <environment> [--vault-id <environment>@<source>] [--mail <file>]
 #                                                generate new secrets for this one environment and write its vault file again
-#                                                (rotation, see docs/customer-system.md of COMPASS); an environment with
-#                                                mailboxes needs --mail with their passwords
+#                                                (rotation, see docs/operator.md); an environment with mailboxes needs --mail
+#                                                with their passwords
+#   customer/setup.sh modules <directory> "<module> ..." [--rag] [--vault-id <environment>@<source>]...
+#                                                choose the modules of a customer repository again (COMPASS REQ-128): write
+#                                                COMPOSE_FILE into customer.env and keep every secret; the vault of an environment
+#                                                with a --vault-id gets the generated secrets it lacks, and nothing else changes
 #   customer/setup.sh render <directory> <environment> env|realm <config-dir>
 #                                                print the env file or the realm of the environment from customer.env and the
 #                                                secrets in the variables of their names (COMPASS_SECRET_KEYS lists them); the
@@ -57,7 +63,8 @@
 # Start the customer system in this folder with (COMPOSE_FILE in the env file picks the Compose files):
 #   docker compose --env-file <directory>/compass-<name>.env up -d --wait
 #
-# Needs: bash, jq, openssl; init, secrets and a --check with --vault-id also git and ansible-vault, init also docker compose.
+# Needs: bash, jq, openssl; init, secrets, modules and a --check with --vault-id also git and ansible-vault, init --ci also docker
+# compose.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -558,7 +565,7 @@ old_settings() {
 fill_template() { sed -e "s/__NAME__/$name/g" -e "s/__ENVIRONMENT__/$2/g" "$root/customer/template/$1"; }
 
 # ci_slots: print the folder of the slot tooling at the tag of customer/template/ci-slots.version: COMPASS_CI_SLOTS, else a clone
-# of libertalia-eu/compass-ci-slots with the git credentials of the operator (the repository is private).
+# of libertalia-eu/compass-ci-slots with the git credentials of the operator (the repository is private; only init --ci needs it).
 ci_slots() {
   local tag folder
   tag="$(tr -d '[:space:]' <"$root/customer/template/ci-slots.version")"
@@ -567,7 +574,7 @@ ci_slots() {
   else
     folder="$(mktemp -d)/ci-slots"
     git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" https://github.com/libertalia-eu/compass-ci-slots.git "$folder" >&2 ||
-      die "could not clone compass-ci-slots $tag: set COMPASS_CI_SLOTS to a checkout of it"
+      die "could not clone compass-ci-slots $tag: --ci needs read access to the private repository libertalia-eu/compass-ci-slots (ask Libertalia) or COMPASS_CI_SLOTS=<checkout>; without --ci, init writes no CI"
   fi
   [ -x "$folder/generate-compose.sh" ] && [ -f "$folder/examples/forgejo/customer-image.yml" ] ||
     die "$folder is no checkout of compass-ci-slots $tag (generate-compose.sh, examples/forgejo/customer-image.yml)"
@@ -600,13 +607,14 @@ check_repository() {
 # --- the command line ---
 
 # --branding <file>, --mail <file>, --rag, --apps, --modules and the options of init and --check may stand anywhere.
-branding_file="" mail_file="" rag=0 apps="" modules="$default_modules" modules_given=0 apps_given=0 registry="" release="" from=""
+branding_file="" mail_file="" rag=0 apps="" modules="$default_modules" modules_given=0 apps_given=0 registry="" release="" from="" ci=0
 vault_ids=() positional=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --branding) branding_file="${2:?--branding needs a file}"; shift 2 ;;
     --mail) mail_file="${2:?--mail needs a file}"; shift 2 ;;
     --rag) rag=1; shift ;;
+    --ci) ci=1; shift ;;
     --apps) apps="${2:?--apps needs a list of apps}"; apps_given=1; shift 2 ;;
     --modules) modules="${2?--modules needs a list of modules}"; modules_given=1; shift 2 ;;
     --registry) registry="${2:?--registry needs a registry}"; shift 2 ;;
@@ -618,7 +626,7 @@ while [ "$#" -gt 0 ]; do
 done
 set -- ${positional[@]+"${positional[@]}"}
 command="env-file"
-case "${1:-}" in init | secrets | render | --check) command="$1"; shift ;; esac
+case "${1:-}" in init | secrets | render | modules | --check) command="$1"; shift ;; esac
 for id in ${vault_ids[@]+"${vault_ids[@]}"}; do environment_check "${id%%@*}"; done
 
 if [ "$command" = --check ]; then
@@ -680,12 +688,50 @@ if [ "$command" = secrets ]; then
   extra_secret_keys=""
   generate_secrets
   write_vault "$dir" "$environment"
-  echo "The secrets of $environment are new: a running system keeps its old ones until they change in it (docs/customer-system.md)."
+  echo "The secrets of $environment are new: a running system keeps its old ones until they change in it (docs/operator.md)."
+  exit 0
+fi
+
+if [ "$command" = modules ]; then
+  usage="usage: customer/setup.sh modules <directory> \"<module> ...\" [--rag] [--vault-id <environment>@<source>]..."
+  dir="${1:?$usage}" chosen="${2?$usage}"
+  shared_read "$dir"
+  before=" ${module_list[*]+"${module_list[*]}"} "
+  read -ra wanted <<<"$chosen"
+  [ "$rag" = 0 ] || wanted+=(compass-rag)
+  modules_check ${wanted[@]+"${wanted[@]}"}
+  module_list=() # in the order of known_modules, so the same choice gives the same COMPOSE_FILE
+  for module in $known_modules; do [[ " ${wanted[*]+"${wanted[*]}"} " != *" $module "* ]] || module_list+=("$module"); done
+  # The vault of an environment gets the generated secrets it lacks; every other line of it stays (REQ-128).
+  generate_secrets
+  for id in ${vault_ids[@]+"${vault_ids[@]}"}; do
+    environment="${id%%@*}" file="$(vault_file "$dir" "${id%%@*}")"
+    plain="$(ansible-vault view --vault-id "$id" "$file" 2>/dev/null)" || die "$file: the vault password of $environment does not decrypt it"
+    grep -qx 'compass_secrets:' <<<"$plain" || die "$file has no compass_secrets"
+    missing=""
+    for key in $generated_keys; do
+      grep -qE "^  $key: '.+'$" <<<"$plain" || missing="$missing  $key: '${!key}'"$'\n'
+    done
+    [ -n "$missing" ] || continue
+    awk -v add="${missing%$'\n'}" '{ print } $0 == "compass_secrets:" { print add }' <<<"$plain" |
+      ansible-vault encrypt --vault-id "$id" --encrypt-vault-id "$environment" --output "$file" 2>/dev/null || die "ansible-vault could not encrypt $file"
+    echo "written: $file (added:$(sed -n "s/^  \([A-Z_]*\):.*/ \1/p" <<<"$missing" | tr -d '\n'))"
+  done
+  [ "${#vault_ids[@]}" -gt 0 ] || echo "warning: no --vault-id: the vaults are not checked for the secrets of the modules" >&2
+  sed -i.orig "s/^COMPOSE_FILE=.*/COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"})/" "$dir/customer.env"
+  rm "$dir/customer.env.orig"
+  check_repository "$dir"
+  echo "written: $dir/customer.env (COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"}))"
+  echo "next:"
+  [[ "$before" == *" nextcloud "* ]] || ! has_module nextcloud || echo "  DNS: cloud.<host suffix> to the server"
+  [[ "$before" == *" eurooffice "* ]] || ! has_module eurooffice || echo "  DNS: office.<host suffix> to the server"
+  [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
+  echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml product/ansible/site.yml (docs/operator.md)"
   exit 0
 fi
 
 usage="usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps \"<app> ...\"] [--modules \"<module> ...\"]"
-[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]"
+[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>] [--ci]"
 name="${1:?$usage}"
 # The name names the customer in file names and in the realm; keep it a DNS label.
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the name is a label of [a-z0-9-]: $name"
@@ -714,11 +760,12 @@ umask 077 # the directory and the files carry secrets: only the owner reads them
 if [ "$command" = init ]; then
   dir="${2:?$usage}"
   [[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "--registry is the registry of the customer image, a host with an optional path, without https:// (got '$registry')"
-  for tool in git ansible-vault docker; do command -v "$tool" >/dev/null || die "$tool is missing"; done
+  for tool in git ansible-vault; do command -v "$tool" >/dev/null || die "$tool is missing"; done
+  [ "$ci" = 0 ] || command -v docker >/dev/null || die "docker is missing (init --ci writes the Compose file of the slot test with it)"
   release="${release:-$(git -C "$root" describe --tags --exact-match 2>/dev/null)}" || die "this checkout is at no release tag: give --release <tag>"
   git -C "$root" rev-parse -q --verify "$release^{commit}" >/dev/null || die "the product files know no release $release"
   [ ! -e "$dir" ] || [ -z "$(ls -A "$dir")" ] || die "$dir is not empty"
-  ci_slots_dir="$(ci_slots)"
+  [ "$ci" = 0 ] || ci_slots_dir="$(ci_slots)"
   mkdir -p "$dir"
   refuse_inside_product "$dir"
   dir="$(cd "$dir" && pwd)"
@@ -731,7 +778,7 @@ if [ "$command" = init ]; then
   git -C "$dir" ${git_options[@]+"${git_options[@]}"} submodule --quiet add "$product_url" product
   git -C "$dir/product" -c advice.detachedHead=false checkout -q "$release"
   # The shared configuration: no secret, the same for every environment.
-  for file in README.md .gitignore ci-slots.version; do fill_template "$file" "" >"$dir/$file"; done
+  for file in README.md .gitignore; do fill_template "$file" "" >"$dir/$file"; done
   {
     fill_template customer.env ""
     if [ -n "$from" ]; then
@@ -766,16 +813,19 @@ if [ "$command" = init ]; then
     ansible-vault view --vault-id "$(vault_source local)" "$(vault_file "$dir" production)" >/dev/null 2>&1; then
     die "the vault password of local decrypts production: choose another password for one of them and run customer/setup.sh secrets"
   fi
-  # The CI of the customer image and its slot test (REQ-121, REQ-123): the example workflow of the pinned slot tooling, with the
-  # SSH URL of the repository as a variable of the repository, and the Compose file of the slot.
-  mkdir -p "$dir/.forgejo/workflows" "$dir/dev/coolify-ci"
-  # shellcheck disable=SC2016 # the workflow reads the variable
-  sed 's|^      SLOT_GIT_URL: .*|      SLOT_GIT_URL: ${{ vars.SLOT_GIT_URL }} # the SSH URL of this repository, for Coolify|' \
-    "$ci_slots_dir/examples/forgejo/customer-image.yml" >"$dir/.forgejo/workflows/customer-image.yml"
-  (cd "$dir" && "$ci_slots_dir/generate-compose.sh" --customer customer.env dev/coolify-ci/docker-compose.yaml >/dev/null)
+  # With --ci, the CI of the customer image and its slot test (REQ-121, REQ-123): the example workflow of the pinned slot tooling,
+  # with the SSH URL of the repository as a variable of the repository, and the Compose file of the slot.
+  if [ "$ci" = 1 ]; then
+    fill_template ci-slots.version "" >"$dir/ci-slots.version"
+    mkdir -p "$dir/.forgejo/workflows" "$dir/dev/coolify-ci"
+    # shellcheck disable=SC2016 # the workflow reads the variable
+    sed 's|^      SLOT_GIT_URL: .*|      SLOT_GIT_URL: ${{ vars.SLOT_GIT_URL }} # the SSH URL of this repository, for Coolify|' \
+      "$ci_slots_dir/examples/forgejo/customer-image.yml" >"$dir/.forgejo/workflows/customer-image.yml"
+    (cd "$dir" && "$ci_slots_dir/generate-compose.sh" --customer customer.env dev/coolify-ci/docker-compose.yaml >/dev/null)
+  fi
   echo "written: the customer repository $name in $dir"
   echo "check:   customer/setup.sh --check $dir"
-  echo "next:    fill in environments/*/inventory.yml, commit, push to Forgejo and set the CI secrets and variables (README.md)"
+  echo "next:    fill in environments/*/inventory.yml and commit (product/docs/operator.md)"
   exit 0
 fi
 
@@ -787,7 +837,7 @@ refuse_inside_product "$dir"
 generate_secrets
 extra_secret_keys=""
 # Backups (REQ-072): other target (folder or s3://bucket/prefix, with the COMPASS_BACKUP_S3_* keys of the customer) and schedule:
-# edit these lines, see docs/customer-system.md.
+# edit these lines, see docs/operator.md.
 ! has_module backup || shared_lines='COMPASS_BACKUP_SCHEDULE="0 2 * * *"
 COMPASS_BACKUP_TARGET=/backups
 COMPASS_BACKUP_KEEP=7
