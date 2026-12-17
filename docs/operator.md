@@ -214,6 +214,15 @@ Do not use `setup.sh secrets` to add a module: it generates all secrets again, a
 
 To remove a module, give the list without it. Its data stays in its Docker volumes on the server.
 
+## Other settings
+
+Set these in `customer.env` when the default does not fit:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `COMPASS_CURRENCY` | The currency of CRM and ERPNext | `EUR` |
+| `NEXTCLOUD_BINLOG_EXPIRE_SECONDS` | How long the database of Nextcloud keeps its binary logs | `604800` (7 days) |
+
 ## Mailboxes
 
 Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`. Every mailbox is optional: without its
