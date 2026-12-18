@@ -182,7 +182,69 @@ server of Let's Encrypt for a test.
 
 The admin passwords of Keycloak, Nextcloud and Frappe are in the vault:
 `ansible-vault view --vault-id production@<source> environments/production/group_vars/all/vault.yml`. Agree with the customer
-who gets administrator access.
+who gets administrator access, then continue with [After the deploy](#6-after-the-deploy).
+
+## 6. After the deploy
+
+### Addresses
+
+With the host suffix `.acme.example`:
+
+| Address | What runs there |
+| --- | --- |
+| `https://auth.acme.example` | Keycloak: the sign-in of all apps, and its admin console at `/admin` |
+| `https://team.acme.example` | The Frappe site: the app overview `/start`, the account page `/admin`, ERPNext and HR |
+| `https://crm.acme.example` | CRM, with the app `crm` |
+| `https://support.acme.example` | Helpdesk, with the app `helpdesk` |
+| `https://chat.acme.example` | Raven, with the app `raven` |
+| `https://cloud.acme.example` | Nextcloud, with the module `nextcloud` |
+| `https://office.acme.example` | Euro-Office, which Nextcloud opens for documents, with the module `eurooffice` |
+
+### Create the first administrator of the customer
+
+The customer system starts without users. Only the Keycloak admin of the realm `master` exists.
+
+1. Show its name and password: `ansible-vault view --vault-id production@<source> environments/production/group_vars/all/vault.yml`
+   (`KEYCLOAK_ADMIN_USER`, `KEYCLOAK_ADMIN_PASSWORD`).
+2. Open `https://auth.acme.example/admin`, sign in, and switch to the realm `libertalia` (each customer system has one realm
+   with this name).
+3. **Users → Add user**: username, email, first and last name. Then **Credentials → Set password**, with **Temporary** on: the
+   person sets an own password at the first sign-in. The password policy requires 12 characters.
+4. **Groups → Join group**: `Company Admin`, and the groups of the apps the person uses (table below).
+
+Give the person the address `https://team.acme.example` and the user guide [user.md](user.md). Keep the Keycloak admin of
+`master` for yourself: it can change everything, also the realm settings.
+
+### Groups
+
+A person gets an app through a group. At each sign-in, the groups set the roles in the apps. Without a group, a person can
+sign in but opens no app.
+
+| Group | Gives |
+| --- | --- |
+| `CRM Nutzer`, `CRM Admin` | CRM: work with leads and deals; the admin also changes the settings of CRM |
+| `Helpdesk Nutzer`, `Helpdesk Admin` | Helpdesk: answer tickets as an agent; the admin also manages teams and settings |
+| `Raven Nutzer`, `Raven Admin` | Raven: chat; the admin also manages channels and settings |
+| `ERPNext User`, `ERPNext Admin` | ERPNext: accounting, selling, buying, stock; the admin also gets the manager roles of these areas |
+| `HR User`, `HR Admin` | Frappe HR; the admin also gets the role HR Manager |
+| `Nextcloud Nutzer`, `Nextcloud Admin` | Nextcloud; the admin is also an administrator of Nextcloud |
+| `Company Admin` | The user management of the customer at `https://team.acme.example/admin/users` |
+
+A group of an app that is not installed gives nothing. No group gives the Frappe role System Manager.
+
+### The user management of the customer
+
+A member of `Company Admin` opens `https://team.acme.example/admin/users`. There the person lists, creates, deactivates,
+activates and deletes users, sends a password reset and requires a second factor. In this release, groups are changed in the
+Keycloak admin console (steps 2 and 4 above).
+
+Keycloak locks an account for a while after repeated wrong passwords, and keeps login and admin events for 90 days
+(**Events** in the admin console).
+
+### Mail
+
+Without the mailbox `NOREPLY` (see [Mailboxes](#mailboxes)) the system sends no mail: "Forgot password?" on the sign-in page and
+the password reset of the user management then do not work. Set temporary passwords in the admin console instead.
 
 ### A new release
 

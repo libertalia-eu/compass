@@ -4,6 +4,7 @@ The product files of COMPASS: the Docker Compose stack and everything a running 
 
 To set up a customer system, follow [docs/operator.md](docs/operator.md): from `git clone` to a deployed server, without
 access to other repositories.
+The people who work with a customer system find their guide in [docs/user.md](docs/user.md).
 
 | Path | Content |
 | --- | --- |
@@ -12,6 +13,7 @@ access to other repositories.
 | `compose.customer.yaml` | Additions for a customer system (certificates, registry image) |
 | `ansible/` | Playbook that installs a customer system on a server |
 | `docs/operator.md` | The operator guide: set up, deploy and operate a customer system |
+| `docs/user.md` | The user guide: sign in, the apps, the own account |
 | `customer/` | `setup.sh init` creates the repository of one customer from `template/` (shared configuration, one vault per environment, optional CI workflow), `setup.sh modules` changes its modules; `setup.sh` also writes the env file, realm and branding of one customer; `combinations/` names the modules and apps of the reference combinations that CI tests |
 | `keycloak/`, `nextcloud/`, `traefik/`, `frappe/` | Configuration of the services, the Frappe app list and the site setup |
 | `frappe/customer-image.sh` | Builds the customer image: the product image plus the own apps of a customer, from private repositories |
