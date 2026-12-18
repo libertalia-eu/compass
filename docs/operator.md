@@ -1,11 +1,11 @@
 # Set up and operate a customer system
 
-This guide takes you from `git clone` of `compass-stack` to a running customer system. You need no access to other
+This guide takes you from `git clone` of `compass` to a running customer system. You need no access to other
 repositories of Libertalia. Only the optional CI of a customer repository needs more (see [CI](#ci-optional)).
 
 A customer system runs on one Linux server of the customer. Its configuration is a **customer repository**: a private git
 repository that you keep, one per customer. It holds the settings without secrets, and the secrets encrypted with Ansible Vault.
-The product files of `compass-stack` are a submodule of it, pinned to a release tag.
+The product files of `compass` are a submodule of it, pinned to a release tag.
 
 ## Prerequisites
 
@@ -29,8 +29,8 @@ The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them wi
 ## 1. Get the product files
 
 ```bash
-git clone --branch <release tag> https://github.com/libertalia-eu/compass-stack
-cd compass-stack
+git clone --branch <release tag> https://github.com/libertalia-eu/compass
+cd compass
 ```
 
 Use a release tag (`vMAJOR.MINOR.PATCH`). `init` pins the customer repository to the tag of this checkout.
@@ -68,7 +68,7 @@ A `--vault-id` is `<environment>@<file or script>`. A script prints the password
 
 | Path | Content |
 | --- | --- |
-| `product/` | The submodule `compass-stack` at the release tag |
+| `compass/` | The submodule `compass` at the release tag |
 | `customer.env` | Modules (`COMPOSE_FILE`), product apps (`COMPASS_APPS`) and other settings, the same for every environment. No secret. |
 | `customer-image.json` | The own apps of the customer and the registry of their image |
 | `branding/` | The look, with `--branding` |
@@ -149,7 +149,7 @@ Edit `environments/<environment>/inventory.yml` of each environment:
 
 ```bash
 cd ~/customers/acme
-product/customer/setup.sh --check . --vault-id production@~/.config/compass/acme-production.pass
+compass/customer/setup.sh --check . --vault-id production@~/.config/compass/acme-production.pass
 ```
 
 `--check` refuses a secret that is not encrypted with the vault ID of its environment, any development value of the product,
@@ -162,7 +162,7 @@ Before the first run, the DNS names must point to the server. From the root of t
 
 ```bash
 git submodule update --init
-ANSIBLE_CONFIG=product/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml product/ansible/site.yml \
+ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml compass/ansible/site.yml \
   --vault-id production@~/.config/compass/acme-production.pass
 ```
 
@@ -249,7 +249,7 @@ the password reset of the user management then do not work. Set temporary passwo
 ### A new release
 
 ```bash
-git -C product fetch --tags && git -C product checkout <tag>
+git -C compass fetch --tags && git -C compass checkout <tag>
 git commit -am "Update to <tag>"
 ```
 
@@ -258,7 +258,7 @@ Then deploy again.
 ## Add a module
 
 ```bash
-product/customer/setup.sh modules . "nextcloud eurooffice backup" \
+compass/customer/setup.sh modules . "nextcloud eurooffice backup" \
   --vault-id local@<source> --vault-id production@<source>
 ```
 
@@ -325,7 +325,7 @@ the folder of the product files:
 ```bash
 docker compose --env-file <env file> exec backup sh /backup/backup.sh backup   # back up now
 docker compose --env-file <env file> exec backup sh /backup/backup.sh list     # list the backups
-product/backup/restore.sh <env file> [<id>|latest]                             # restore
+compass/backup/restore.sh <env file> [<id>|latest]                             # restore
 ```
 
 Restore on a system with the same env file (the same passwords). The restore stops the apps, replaces the databases and volumes
@@ -348,7 +348,7 @@ Build and push the image on a machine with Docker:
 
 ```bash
 docker login registry.example.org
-COMPASS_GIT_TOKEN=<read token of the app repositories> product/frappe/customer-image.sh customer-image.json
+COMPASS_GIT_TOKEN=<read token of the app repositories> compass/frappe/customer-image.sh customer-image.json
 ```
 
 - The tag is `<registry>/compass-frappe:<release>-<customer>-<hash>`. After a new release, build again.
@@ -366,7 +366,7 @@ themselves must change.
 
 1. Choose a new vault password for the environment.
 2. Change the mailbox passwords at the mail provider, and the S3 keys and registry tokens at their provider.
-3. `product/customer/setup.sh secrets . <environment> --vault-id <environment>@<new source> [--mail <file>]` writes new generated
+3. `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<new source> [--mail <file>]` writes new generated
    secrets. Add the S3 keys and `compass_registry_token` again with `ansible-vault edit`.
 4. The services keep some secrets from the first start: the database passwords, the admins of Keycloak, Nextcloud and Frappe,
    and the client secrets in the realm. Set each new value in its service before the deploy. This step is not tested.

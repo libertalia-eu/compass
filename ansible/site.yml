@@ -1,6 +1,6 @@
 # Installs a customer system (REQ-053): SSH keys only with a lockout after failures, firewall, automatic security updates, Docker, the stack, smoke tests and a scan from outside.
 # Usage, from the customer repository (customer/setup.sh init, COMPASS REQ-112):
-#   ANSIBLE_CONFIG=product/ansible/ansible.cfg ansible-playbook -i environments/<environment>/inventory.yml product/ansible/site.yml \
+#   ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/<environment>/inventory.yml compass/ansible/site.yml \
 #     --vault-id <environment>@<password file or script>
 - name: Install the base of a customer system
   hosts: all
