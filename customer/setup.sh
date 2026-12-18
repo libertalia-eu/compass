@@ -11,7 +11,7 @@
 #                     [--modules "<module> ..."] [--apps "<app> ..."] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
-#                                                product files as the submodule product/ at <tag> (default: the tag of this
+#                                                product files as the submodule compass/ at <tag> (default: the tag of this
 #                                                checkout), customer.env (modules, apps and settings, no secret),
 #                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
@@ -726,7 +726,7 @@ if [ "$command" = modules ]; then
   [[ "$before" == *" nextcloud "* ]] || ! has_module nextcloud || echo "  DNS: cloud.<host suffix> to the server"
   [[ "$before" == *" eurooffice "* ]] || ! has_module eurooffice || echo "  DNS: office.<host suffix> to the server"
   [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
-  echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml product/ansible/site.yml (docs/operator.md)"
+  echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml compass/ansible/site.yml (docs/operator.md)"
   exit 0
 fi
 
@@ -771,12 +771,12 @@ if [ "$command" = init ]; then
   dir="$(cd "$dir" && pwd)"
   umask 022 # the repository holds no plain-text secret; git keeps the modes of its files
   # The pin of the release (REQ-093): the product files as a submodule at the tag. COMPASS_PRODUCT_URL replaces the public URL.
-  product_url="${COMPASS_PRODUCT_URL:-https://github.com/libertalia-eu/compass-stack}"
+  product_url="${COMPASS_PRODUCT_URL:-https://github.com/libertalia-eu/compass}"
   git_options=()
   case "$product_url" in /*) git_options=(-c protocol.file.allow=always) ;; esac
   git init -q -b main "$dir"
-  git -C "$dir" ${git_options[@]+"${git_options[@]}"} submodule --quiet add "$product_url" product
-  git -C "$dir/product" -c advice.detachedHead=false checkout -q "$release"
+  git -C "$dir" ${git_options[@]+"${git_options[@]}"} submodule --quiet add "$product_url" compass
+  git -C "$dir/compass" -c advice.detachedHead=false checkout -q "$release"
   # The shared configuration: no secret, the same for every environment.
   for file in README.md .gitignore; do fill_template "$file" "" >"$dir/$file"; done
   {
@@ -825,7 +825,7 @@ if [ "$command" = init ]; then
   fi
   echo "written: the customer repository $name in $dir"
   echo "check:   customer/setup.sh --check $dir"
-  echo "next:    fill in environments/*/inventory.yml and commit (product/docs/operator.md)"
+  echo "next:    fill in environments/*/inventory.yml and commit (compass/docs/operator.md)"
   exit 0
 fi
 

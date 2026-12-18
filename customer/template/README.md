@@ -1,11 +1,11 @@
 # Customer system __NAME__
 
-The configuration of the COMPASS system of the customer __NAME__. `customer/setup.sh init` of `compass-stack` created this
-repository. The operator guide is `product/docs/operator.md`. Secrets are only here encrypted with Ansible Vault, one vault ID per environment.
+The configuration of the COMPASS system of the customer __NAME__. `customer/setup.sh init` of `compass` created this
+repository. The operator guide is `compass/docs/operator.md`. Secrets are only here encrypted with Ansible Vault, one vault ID per environment.
 
 | Path | Content |
 | --- | --- |
-| `product/` | The product files: submodule of `compass-stack`, pinned to a release tag |
+| `compass/` | The product files: submodule of `compass`, pinned to a release tag |
 | `customer.env` | Modules, product apps and other settings, the same for every environment; no secret |
 | `customer-image.json` | Own apps of the customer and the registry of its image |
 | `branding/` | The look of the customer, if any |
@@ -21,26 +21,26 @@ Each environment has its own password; the password of `local` does not open `pr
 git (`chmod 600`) or in a password manager, and give it to Ansible as `--vault-id <environment>@<file or script>`. A script prints
 the password on stdout, for example `op read op://Customers/__NAME__-production/password`.
 
-- Check the repository: `product/customer/setup.sh --check . [--vault-id production@<source>]`
+- Check the repository: `compass/customer/setup.sh --check . [--vault-id production@<source>]`
 - Show or change secrets: `ansible-vault view|edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`
 - The token of the registry of the customer image goes into the vault as `compass_registry_token: '<token>'` (outside
   `compass_secrets`), its user as `compass_registry_user` into the inventory.
-- New secrets for one environment: `product/customer/setup.sh secrets . <environment> --vault-id <environment>@<source>`.
-  After a leak of a vault password this is not enough: see "Rotate the secrets" in `product/docs/operator.md`.
-- Add or remove a module: `product/customer/setup.sh modules . "<module> ..." --vault-id local@<source> --vault-id production@<source>`
-  ("Add a module" in `product/docs/operator.md`).
+- New secrets for one environment: `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<source>`.
+  After a leak of a vault password this is not enough: see "Rotate the secrets" in `compass/docs/operator.md`.
+- Add or remove a module: `compass/customer/setup.sh modules . "<module> ..." --vault-id local@<source> --vault-id production@<source>`
+  ("Add a module" in `compass/docs/operator.md`).
 
 ## Deploy
 
 From the root of this repository, after `git submodule update --init`:
 
 ```bash
-ANSIBLE_CONFIG=product/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml product/ansible/site.yml \
+ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml compass/ansible/site.yml \
   --vault-id production@<source>
 ```
 
 Ansible writes the env file and the realm on the server from `customer.env` and the vault. No plain-text secret is written on
-the operator Mac. A new release: `git -C product fetch --tags && git -C product checkout <tag>`, commit, deploy.
+the operator Mac. A new release: `git -C compass fetch --tags && git -C compass checkout <tag>`, commit, deploy.
 
 ## CI
 

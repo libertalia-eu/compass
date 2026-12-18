@@ -1,4 +1,4 @@
-# compass-stack
+# compass
 
 The product files of COMPASS: the Docker Compose stack and everything a running system needs.
 
