@@ -29,12 +29,15 @@ The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them wi
 
 ## 1. Get the product files
 
+Create the folder of the customer repository and clone `compass` into it:
+
 ```bash
+mkdir -p ~/customers/acme && cd ~/customers/acme
 git clone --branch <release tag> https://github.com/libertalia-eu/compass
-cd compass
 ```
 
-Use a release tag (`vMAJOR.MINOR.PATCH`). `init` pins the customer repository to the tag of this checkout.
+Use a release tag (`vMAJOR.MINOR.PATCH`). Put nothing else into the folder. In the next step, `init` makes the folder the
+customer repository and this checkout its submodule `compass/`, pinned to the tag of the checkout.
 
 ## 2. Create the customer repository
 
@@ -52,7 +55,7 @@ chmod 600 ~/.config/compass/acme-*.pass
 Then create the customer repository:
 
 ```bash
-customer/setup.sh init acme ~/customers/acme \
+compass/customer/setup.sh init acme . \
   --vault-id local@~/.config/compass/acme-local.pass \
   --vault-id production@~/.config/compass/acme-production.pass \
   --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven"
@@ -60,15 +63,15 @@ customer/setup.sh init acme ~/customers/acme \
 
 A `--vault-id` is `<environment>@<file or script>`. A script prints the password on stdout, for example
 `op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password. A `~` after
-the `@` is correct: the shell leaves it, and `ansible-vault` expands it to your home folder. `customer/setup.sh --help` shows
+the `@` is correct: the shell leaves it, and `ansible-vault` expands it to your home folder. `compass/customer/setup.sh --help` shows
 all commands and options.
 
 | Option | Meaning |
 | --- | --- |
 | `<name>` | The customer name: lowercase letters, digits and dashes |
-| `<directory>` | An empty or new folder for the customer repository |
+| `<directory>` | The folder that holds only this checkout as `compass/` (`.` above), or an empty or new folder: then `init` clones `compass` into it |
 | `--registry <host/path>` | Optional: where the image with own apps of the customer goes (see [Own apps](#own-apps)). Without own apps, leave it out. You can set it later in `customer-image.json`. |
-| `--release <tag>` | Another release than the tag of this checkout |
+| `--release <tag>` | Another release than the tag of this checkout. Only for an empty or new folder. |
 | `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
 | `--rag` | Adds the module `compass-rag` |
 | `--apps "<app> ..."` | The product apps. Default: all apps except ERPNext and its apps. |
