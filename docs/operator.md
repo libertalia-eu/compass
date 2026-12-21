@@ -22,6 +22,7 @@ For each customer:
 - A DNS domain. You choose a host suffix, for example `.acme.example`. The names `auth`, `team`, `crm`, `support`, `chat` in
   front of it, plus `cloud` (module `nextcloud`) and `office` (module `eurooffice`), must point to the server. A wildcard record
   `*.acme.example` is the simplest way.
+- An email address for Let's Encrypt: it receives the notices about the certificates (`compass_acme_email`).
 - Optional: mailboxes for Helpdesk, CRM and the system mails, an S3 bucket for backups.
 
 The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them without a login.
@@ -38,23 +39,35 @@ Use a release tag (`vMAJOR.MINOR.PATCH`). `init` pins the customer repository to
 ## 2. Create the customer repository
 
 Choose one vault password for each environment, `local` and `production`. Keep each password in a file outside git
-(`chmod 600`) or in a password manager. Never use the same password for both: `init` refuses it.
+(`chmod 600`) or in a password manager. Never use the same password for both: `init` refuses it. A password file must exist
+before `init`. To make two random ones:
 
 ```bash
-customer/setup.sh init acme ~/customers/acme --registry registry.example.org/acme \
+mkdir -p ~/.config/compass && chmod 700 ~/.config/compass
+openssl rand -base64 32 > ~/.config/compass/acme-local.pass
+openssl rand -base64 32 > ~/.config/compass/acme-production.pass
+chmod 600 ~/.config/compass/acme-*.pass
+```
+
+Then create the customer repository:
+
+```bash
+customer/setup.sh init acme ~/customers/acme \
   --vault-id local@~/.config/compass/acme-local.pass \
   --vault-id production@~/.config/compass/acme-production.pass \
   --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven"
 ```
 
 A `--vault-id` is `<environment>@<file or script>`. A script prints the password on stdout, for example
-`op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password.
+`op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password. A `~` after
+the `@` is correct: the shell leaves it, and `ansible-vault` expands it to your home folder. `customer/setup.sh --help` shows
+all commands and options.
 
 | Option | Meaning |
 | --- | --- |
 | `<name>` | The customer name: lowercase letters, digits and dashes |
 | `<directory>` | An empty or new folder for the customer repository |
-| `--registry <host/path>` | Where the image with own apps of the customer goes (see [Own apps](#own-apps)). Give it also without own apps. |
+| `--registry <host/path>` | Optional: where the image with own apps of the customer goes (see [Own apps](#own-apps)). Without own apps, leave it out. You can set it later in `customer-image.json`. |
 | `--release <tag>` | Another release than the tag of this checkout |
 | `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
 | `--rag` | Adds the module `compass-rag` |
@@ -77,10 +90,11 @@ A `--vault-id` is `<environment>@<file or script>`. A script prints the password
 | `environments/production/mail.env` | The mailboxes without their passwords, with `--mail` |
 
 Each environment gets its own generated secrets, for all modules, also for modules that you did not choose. So you can add a
-module later without new secrets (see [Add a module](#add-a-module)).
+module later without new secrets (see [Change a customer system](#change-a-customer-system)).
 
 `local` is a Linux server or virtual machine of the operator, to try the customer configuration. `production` is the server of
-the customer.
+the customer. `local` is optional: `init` always writes it, but without a test server you leave its inventory as it is and
+deploy only `production`. `--check` does not read the inventories, so the placeholders of `local` do no harm.
 
 ### Modules
 
@@ -103,7 +117,8 @@ The product apps are the ones in `frappe/apps.json` of the release: `telephony`,
 app needs: Helpdesk brings Telephony.
 
 - Only an installed app gets its host name (`crm.`, `support.`, `chat.`) and its certificate.
-- To add an app later, add it to `COMPASS_APPS` in `customer.env` and deploy. The next start installs it.
+- To add an app later, run `setup.sh update . --apps "<app> ..."` with the complete list (see
+  [Change a customer system](#change-a-customer-system)) and deploy. The next start installs it.
 - An app that you remove from the list stays on the site, because removal deletes its data. To remove it, make a backup, then
   run `docker compose exec frappe-backend bench --site <site> uninstall-app <app>` on the server, then remove the roles of its
   client from all users in Keycloak.
@@ -255,26 +270,35 @@ git commit -am "Update to <tag>"
 
 Then deploy again.
 
-## Add a module
+## Change a customer system
+
+After `init`, one command changes the modules, the product apps, the mailboxes and the look of a customer repository:
 
 ```bash
-compass/customer/setup.sh modules . "nextcloud eurooffice backup" \
+compass/customer/setup.sh update . --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven" \
+  --mail mail.env --branding branding.env \
   --vault-id local@<source> --vault-id production@<source>
 ```
 
-Give the complete list of modules. The command:
+Give only the options that change something. Each option has the meaning it has for `init` and replaces what `init` wrote for
+it: `--modules` and `--apps` are complete lists, and `--mail` is the complete set of mailboxes. The command:
 
-- refuses an unknown module and `eurooffice` without `nextcloud`, and then changes nothing;
-- writes `COMPOSE_FILE` in `customer.env`;
+- checks every option first and changes nothing when one is wrong (an unknown module or app, `eurooffice` without
+  `nextcloud`, a mail or branding file that cannot work, a vault password that does not fit);
 - keeps every secret of every vault. A vault with `--vault-id` gets only the generated secrets that it does not have yet;
+- with `--mail`, writes `environments/production/mail.env` and puts the passwords of its mailboxes into the vault of
+  `production`. Without `--vault-id production@<source>`, `ansible-vault` asks for its password;
+- with `--branding`, writes `branding/` again and turns on `compass_customer_branding_env` in the inventories;
 - runs `--check` and prints the next steps.
 
-Then add the DNS names of the new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag`
-is the same as the module `compass-rag`.
+Then add the DNS names of new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag` is the
+same as the module `compass-rag`.
 
-Do not use `setup.sh secrets` to add a module: it generates all secrets again, and a running system keeps the old ones.
+Do not use `setup.sh secrets` to change a customer system: it generates all secrets again, and a running system keeps the old
+ones.
 
-To remove a module, give the list without it. Its data stays in its Docker volumes on the server.
+- A module that you remove keeps its data in its Docker volumes on the server.
+- An app that you remove stays on the site (see [Product apps](#product-apps)).
 
 ## Other settings
 
@@ -287,7 +311,7 @@ Set these in `customer.env` when the default does not fit:
 
 ## Mailboxes
 
-Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`. Every mailbox is optional: without its
+Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`, or later to `update --mail <file>`. Every mailbox is optional: without its
 address, nothing is sent or fetched for it.
 
 - `SUPPORT_*`: Helpdesk fetches it by IMAP into tickets and answers by SMTP.
@@ -298,8 +322,8 @@ The passwords go into the vault of `production`, the rest into `environments/pro
 
 ## Branding
 
-Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`. The sign-in
-page, Nextcloud and the apps then show the look of the customer.
+Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`, or later
+to `update --branding <file>`. The sign-in page, Nextcloud and the apps then show the look of the customer.
 
 ## Backup and restore
 
@@ -334,7 +358,7 @@ and starts them again.
 ## Own apps
 
 Own Frappe apps of a customer go into a customer image: the product image of the release plus these apps. List them in
-`customer-image.json`:
+`customer-image.json`, with the registry of the image (also when `init` ran without `--registry`):
 
 ```json
 {

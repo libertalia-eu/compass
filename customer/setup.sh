@@ -7,13 +7,14 @@
 # one environment each for the operator Mac (local) and for production, with its own inventory and its own vault file. Ansible
 # writes the env file and the realm on the server from both; no plain-text secret is written on the operator Mac.
 #
-#   customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]...
+#   customer/setup.sh init <name> <directory> [--registry <registry>] [--release <tag>] [--vault-id <environment>@<source>]...
 #                     [--modules "<module> ..."] [--apps "<app> ..."] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
 #                                                checkout), customer.env (modules, apps and settings, no secret),
-#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes), with
+#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes; only
+#                                                own apps need it, and it can be set there later), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
 #                                                (REQ-121, REQ-123; needs the private slot tooling compass-ci-slots, COMPASS
 #                                                REQ-127), and per environment environments/<environment>/inventory.yml and
@@ -29,10 +30,14 @@
 #                                                generate new secrets for this one environment and write its vault file again
 #                                                (rotation, see docs/operator.md); an environment with mailboxes needs --mail
 #                                                with their passwords
-#   customer/setup.sh modules <directory> "<module> ..." [--rag] [--vault-id <environment>@<source>]...
-#                                                choose the modules of a customer repository again (COMPASS REQ-128): write
-#                                                COMPOSE_FILE into customer.env and keep every secret; the vault of an environment
-#                                                with a --vault-id gets the generated secrets it lacks, and nothing else changes
+#   customer/setup.sh update <directory> [--modules "<module> ..."] [--rag] [--apps "<app> ..."] [--mail <file>] [--branding <file>]
+#                     [--vault-id <environment>@<source>]...
+#                                                change a customer repository after init (COMPASS REQ-128): each option has the
+#                                                meaning it has for init and replaces what init wrote for it; what no option
+#                                                names stays. Every secret stays: the vault of an environment with a --vault-id
+#                                                gets the generated secrets it lacks, and the vault of production the mailbox
+#                                                passwords of --mail (it asks for its password without --vault-id). A bad option
+#                                                changes nothing.
 #   customer/setup.sh render <directory> <environment> env|realm <config-dir>
 #                                                print the env file or the realm of the environment from customer.env and the
 #                                                secrets in the variables of their names (COMPASS_SECRET_KEYS lists them); the
@@ -63,7 +68,7 @@
 # Start the customer system in this folder with (COMPOSE_FILE in the env file picks the Compose files):
 #   docker compose --env-file <directory>/compass-<name>.env up -d --wait
 #
-# Needs: bash, jq, openssl; init, secrets, modules and a --check with --vault-id also git and ansible-vault, init --ci also docker
+# Needs: bash, jq, openssl; init, secrets, update and a --check with --vault-id also git and ansible-vault, init --ci also docker
 # compose.
 set -euo pipefail
 
@@ -606,6 +611,9 @@ check_repository() {
 
 # --- the command line ---
 
+# -h or --help prints the usage at the top of this file.
+case "${1:-}" in -h | --help) sed -n "2,/^set -euo pipefail/{/^set /d;s/^# \{0,1\}//;p;}" "${BASH_SOURCE[0]}"; exit 0 ;; esac
+
 # --branding <file>, --mail <file>, --rag, --apps, --modules and the options of init and --check may stand anywhere.
 branding_file="" mail_file="" rag=0 apps="" modules="$default_modules" modules_given=0 apps_given=0 registry="" release="" from="" ci=0
 vault_ids=() positional=()
@@ -626,7 +634,7 @@ while [ "$#" -gt 0 ]; do
 done
 set -- ${positional[@]+"${positional[@]}"}
 command="env-file"
-case "${1:-}" in init | secrets | render | modules | --check) command="$1"; shift ;; esac
+case "${1:-}" in init | secrets | render | update | --check) command="$1"; shift ;; esac
 for id in ${vault_ids[@]+"${vault_ids[@]}"}; do environment_check "${id%%@*}"; done
 
 if [ "$command" = --check ]; then
@@ -692,46 +700,115 @@ if [ "$command" = secrets ]; then
   exit 0
 fi
 
-if [ "$command" = modules ]; then
-  usage="usage: customer/setup.sh modules <directory> \"<module> ...\" [--rag] [--vault-id <environment>@<source>]..."
-  dir="${1:?$usage}" chosen="${2?$usage}"
+if [ "$command" = update ]; then
+  usage="usage: customer/setup.sh update <directory> [--modules \"<module> ...\"] [--rag] [--apps \"<app> ...\"] [--mail <file>] [--branding <file>] [--vault-id <environment>@<source>]..."
+  dir="${1:?$usage}"
+  [ "$modules_given$rag$apps_given" != 000 ] || [ -n "$mail_file$branding_file" ] || die "update changes nothing without an option: $usage"
+  [ -z "$from$registry$release" ] && [ "$ci" = 0 ] || die "--from, --registry, --release and --ci belong to init"
+  command -v ansible-vault >/dev/null || die "ansible-vault is missing (it comes with Ansible)"
+  # The options, before shared_read sets the values of the repository.
+  given_modules="$modules" given_apps="$apps" given_branding="$branding_file"
   shared_read "$dir"
   before=" ${module_list[*]+"${module_list[*]}"} "
-  read -ra wanted <<<"$chosen"
-  [ "$rag" = 0 ] || wanted+=(compass-rag)
-  modules_check ${wanted[@]+"${wanted[@]}"}
-  module_list=() # in the order of known_modules, so the same choice gives the same COMPOSE_FILE
-  for module in $known_modules; do [[ " ${wanted[*]+"${wanted[*]}"} " != *" $module "* ]] || module_list+=("$module"); done
-  # The vault of an environment gets the generated secrets it lacks; every other line of it stays (REQ-128).
+  # Every check comes before the first write: a bad option changes nothing (REQ-128).
+  if [ "$modules_given$rag" != 00 ]; then
+    if [ "$modules_given" = 1 ]; then read -ra wanted <<<"$given_modules"; else wanted=(${module_list[@]+"${module_list[@]}"}); fi
+    [ "$rag" = 0 ] || wanted+=(compass-rag)
+    modules_check ${wanted[@]+"${wanted[@]}"}
+    module_list=() # in the order of known_modules, so the same choice gives the same COMPOSE_FILE
+    for module in $known_modules; do [[ " ${wanted[*]+"${wanted[*]}"} " != *" $module "* ]] || module_list+=("$module"); done
+  fi
+  if [ "$apps_given" = 1 ]; then
+    read -ra app_list <<<"$given_apps"
+    apps_check ${app_list[@]+"${app_list[@]}"}
+    apps="${app_list[*]+"${app_list[*]}"}"
+    erpnext_check "$dir/customer.env" "$apps" "$(sed -n 's/^COMPASS_CHART_OF_ACCOUNTS=//p' <<<"$shared_lines" | tr -d "'\"")"
+  fi
+  [ -z "$given_branding" ] || branding_read "$given_branding"
+  [ -z "$mail_file" ] || mail_read "$mail_file"
+  # The vaults to change: each one with a --vault-id, and production for the mailbox passwords. Each new vault is complete in
+  # memory before the first file is written: the vault of an environment gets the generated secrets it lacks and, in production,
+  # the mailbox passwords of --mail; every other line of it stays (REQ-128).
+  ids=(${vault_ids[@]+"${vault_ids[@]}"})
+  [ -z "$mail_file" ] || [[ " ${ids[*]+"${ids[*]}"} " == *" production@"* ]] || ids+=("$(vault_source production)")
+  umask 077
+  staged="$(mktemp -d)"
+  trap 'rm -rf "$staged"' EXIT
+  [ -z "$mail_file" ] || mail_split "$mail_file" "$staged" >/dev/null
   generate_secrets
-  for id in ${vault_ids[@]+"${vault_ids[@]}"}; do
-    environment="${id%%@*}" file="$(vault_file "$dir" "${id%%@*}")"
+  notes=()
+  for i in ${ids[@]+"${!ids[@]}"}; do
+    id="${ids[$i]}" environment="${ids[$i]%%@*}" file="$(vault_file "$dir" "${ids[$i]%%@*}")"
     plain="$(ansible-vault view --vault-id "$id" "$file" 2>/dev/null)" || die "$file: the vault password of $environment does not decrypt it"
     grep -qx 'compass_secrets:' <<<"$plain" || die "$file has no compass_secrets"
-    missing=""
+    drop="" add="" added=""
     for key in $generated_keys; do
-      grep -qE "^  $key: '.+'$" <<<"$plain" || missing="$missing  $key: '${!key}'"$'\n'
+      grep -qE "^  $key: '.+'$" <<<"$plain" || { add="$add  $key: '${!key}'"$'\n'; added="$added $key"; }
     done
-    [ -n "$missing" ] || continue
-    awk -v add="${missing%$'\n'}" '{ print } $0 == "compass_secrets:" { print add }' <<<"$plain" |
-      ansible-vault encrypt --vault-id "$id" --encrypt-vault-id "$environment" --output "$file" 2>/dev/null || die "ansible-vault could not encrypt $file"
-    echo "written: $file (added:$(sed -n "s/^  \([A-Z_]*\):.*/ \1/p" <<<"$missing" | tr -d '\n'))"
+    if [ -n "$mail_file" ] && [ "$environment" = production ]; then
+      drop="$(mailbox_password_keys)"
+      for key in $drop; do
+        value="vault_$key"; value="${!value:-}"
+        # Only a mailbox with an address keeps a password.
+        jq -e --arg prefix "${key%_PASSWORD}" 'any(.[]; .prefix == $prefix)' <<<"$mailboxes_json" >/dev/null || continue
+        [ -z "$value" ] || add="$add  $key: '$value'"$'\n'
+      done
+    fi
+    notes[i]=""
+    [ -n "$add$drop" ] || continue
+    new=""
+    while IFS= read -r line; do
+      if [[ "$line" =~ ^\ \ ([A-Z][A-Z0-9_]*): ]] && [[ " $drop " == *" ${BASH_REMATCH[1]} "* ]]; then continue; fi
+      new="$new$line"$'\n'
+      [ "$line" != "compass_secrets:" ] || new="$new$add"
+    done <<<"$plain"
+    grep -qx 'compass_secrets:' <<<"$new" || die "$file: the new vault lost compass_secrets"
+    printf '%s' "$new" | ansible-vault encrypt --vault-id "$id" --encrypt-vault-id "$environment" --output "$staged/vault-$i.yml" 2>/dev/null ||
+      die "ansible-vault could not encrypt $file"
+    notes[i]="written: $file${added:+ (added:$added)}${drop:+ (mailbox passwords)}"
   done
-  [ "${#vault_ids[@]}" -gt 0 ] || echo "warning: no --vault-id: the vaults are not checked for the secrets of the modules" >&2
-  sed -i.orig "s/^COMPOSE_FILE=.*/COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"})/" "$dir/customer.env"
-  rm "$dir/customer.env.orig"
+  # Now every write: nothing above failed.
+  for i in ${ids[@]+"${!ids[@]}"}; do
+    [ -n "${notes[i]}" ] || continue
+    mv "$staged/vault-$i.yml" "$(vault_file "$dir" "${ids[$i]%%@*}")"
+    echo "${notes[i]}"
+  done
+  if [ -n "$mail_file" ]; then
+    mv "$staged/mail.env" "$dir/environments/production/mail.env"
+    echo "written: $dir/environments/production/mail.env (its passwords are in the vault)"
+  fi
+  [ "${#ids[@]}" -gt 0 ] || echo "warning: no --vault-id: the vaults are not checked for the secrets of the modules" >&2
+  if [ "$modules_given$rag" != 00 ]; then
+    sed -i.orig "s/^COMPOSE_FILE=.*/COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"})/" "$dir/customer.env"
+    rm "$dir/customer.env.orig"
+    echo "written: $dir/customer.env (COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"}))"
+  fi
+  if [ "$apps_given" = 1 ]; then
+    sed -i.orig "s/^COMPASS_APPS=.*/COMPASS_APPS=$apps/" "$dir/customer.env"
+    rm "$dir/customer.env.orig"
+    echo "written: $dir/customer.env (COMPASS_APPS=$apps)"
+  fi
+  if [ -n "$given_branding" ]; then
+    rm -f "$dir/branding/"brand-* "$dir/branding/branding-$name".*
+    mkdir -p "$dir/branding"
+    write_branding "$dir/branding" "$name" 1
+    for environment in $environments; do
+      sed -i.orig 's/^    # compass_customer_branding_env:/    compass_customer_branding_env:/' "$dir/environments/$environment/inventory.yml"
+      rm "$dir/environments/$environment/inventory.yml.orig"
+    done
+    echo "written: $dir/branding"
+  fi
   check_repository "$dir"
-  echo "written: $dir/customer.env (COMPOSE_FILE=$(compose_files ${module_list[@]+"${module_list[@]}"}))"
   echo "next:"
   [[ "$before" == *" nextcloud "* ]] || ! has_module nextcloud || echo "  DNS: cloud.<host suffix> to the server"
   [[ "$before" == *" eurooffice "* ]] || ! has_module eurooffice || echo "  DNS: office.<host suffix> to the server"
-  [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
+  [ "$modules_given$rag" = 00 ] || [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
   echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml compass/ansible/site.yml (docs/operator.md)"
   exit 0
 fi
 
 usage="usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps \"<app> ...\"] [--modules \"<module> ...\"]"
-[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>] [--ci]"
+[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> [--registry <registry>] [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>] [--ci]"
 name="${1:?$usage}"
 # The name names the customer in file names and in the realm; keep it a DNS label.
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the name is a label of [a-z0-9-]: $name"
@@ -759,7 +836,7 @@ umask 077 # the directory and the files carry secrets: only the owner reads them
 
 if [ "$command" = init ]; then
   dir="${2:?$usage}"
-  [[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "--registry is the registry of the customer image, a host with an optional path, without https:// (got '$registry')"
+  [ -z "$registry" ] || [[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "--registry is the registry of the customer image, a host with an optional path, without https:// (got '$registry')"
   for tool in git ansible-vault; do command -v "$tool" >/dev/null || die "$tool is missing"; done
   [ "$ci" = 0 ] || command -v docker >/dev/null || die "docker is missing (init --ci writes the Compose file of the slot test with it)"
   release="${release:-$(git -C "$root" describe --tags --exact-match 2>/dev/null)}" || die "this checkout is at no release tag: give --release <tag>"
