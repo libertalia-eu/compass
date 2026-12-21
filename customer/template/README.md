@@ -28,8 +28,9 @@ the password on stdout, for example `op read op://Customers/__NAME__-production/
   `compass_secrets`), its user as `compass_registry_user` into the inventory.
 - New secrets for one environment: `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<source>`.
   After a leak of a vault password this is not enough: see "Rotate the secrets" in `compass/docs/operator.md`.
-- Add or remove a module: `compass/customer/setup.sh modules . "<module> ..." --vault-id local@<source> --vault-id production@<source>`
-  ("Add a module" in `compass/docs/operator.md`).
+- Change modules, apps, mailboxes or the look, and keep every secret: `compass/customer/setup.sh update . [--modules "<module> ..."]
+  [--apps "<app> ..."] [--mail <file>] [--branding <file>] --vault-id local@<source> --vault-id production@<source>`
+  ("Change a customer system" in `compass/docs/operator.md`).
 
 ## Deploy
 

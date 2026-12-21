@@ -90,7 +90,7 @@ all commands and options.
 | `environments/production/mail.env` | The mailboxes without their passwords, with `--mail` |
 
 Each environment gets its own generated secrets, for all modules, also for modules that you did not choose. So you can add a
-module later without new secrets (see [Add a module](#add-a-module)).
+module later without new secrets (see [Change a customer system](#change-a-customer-system)).
 
 `local` is a Linux server or virtual machine of the operator, to try the customer configuration. `production` is the server of
 the customer. `local` is optional: `init` always writes it, but without a test server you leave its inventory as it is and
@@ -117,7 +117,8 @@ The product apps are the ones in `frappe/apps.json` of the release: `telephony`,
 app needs: Helpdesk brings Telephony.
 
 - Only an installed app gets its host name (`crm.`, `support.`, `chat.`) and its certificate.
-- To add an app later, add it to `COMPASS_APPS` in `customer.env` and deploy. The next start installs it.
+- To add an app later, run `setup.sh update . --apps "<app> ..."` with the complete list (see
+  [Change a customer system](#change-a-customer-system)) and deploy. The next start installs it.
 - An app that you remove from the list stays on the site, because removal deletes its data. To remove it, make a backup, then
   run `docker compose exec frappe-backend bench --site <site> uninstall-app <app>` on the server, then remove the roles of its
   client from all users in Keycloak.
@@ -269,26 +270,35 @@ git commit -am "Update to <tag>"
 
 Then deploy again.
 
-## Add a module
+## Change a customer system
+
+After `init`, one command changes the modules, the product apps, the mailboxes and the look of a customer repository:
 
 ```bash
-compass/customer/setup.sh modules . "nextcloud eurooffice backup" \
+compass/customer/setup.sh update . --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven" \
+  --mail mail.env --branding branding.env \
   --vault-id local@<source> --vault-id production@<source>
 ```
 
-Give the complete list of modules. The command:
+Give only the options that change something. Each option has the meaning it has for `init` and replaces what `init` wrote for
+it: `--modules` and `--apps` are complete lists, and `--mail` is the complete set of mailboxes. The command:
 
-- refuses an unknown module and `eurooffice` without `nextcloud`, and then changes nothing;
-- writes `COMPOSE_FILE` in `customer.env`;
+- checks every option first and changes nothing when one is wrong (an unknown module or app, `eurooffice` without
+  `nextcloud`, a mail or branding file that cannot work, a vault password that does not fit);
 - keeps every secret of every vault. A vault with `--vault-id` gets only the generated secrets that it does not have yet;
+- with `--mail`, writes `environments/production/mail.env` and puts the passwords of its mailboxes into the vault of
+  `production`. Without `--vault-id production@<source>`, `ansible-vault` asks for its password;
+- with `--branding`, writes `branding/` again and turns on `compass_customer_branding_env` in the inventories;
 - runs `--check` and prints the next steps.
 
-Then add the DNS names of the new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag`
-is the same as the module `compass-rag`.
+Then add the DNS names of new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag` is the
+same as the module `compass-rag`.
 
-Do not use `setup.sh secrets` to add a module: it generates all secrets again, and a running system keeps the old ones.
+Do not use `setup.sh secrets` to change a customer system: it generates all secrets again, and a running system keeps the old
+ones.
 
-To remove a module, give the list without it. Its data stays in its Docker volumes on the server.
+- A module that you remove keeps its data in its Docker volumes on the server.
+- An app that you remove stays on the site (see [Product apps](#product-apps)).
 
 ## Other settings
 
@@ -301,7 +311,7 @@ Set these in `customer.env` when the default does not fit:
 
 ## Mailboxes
 
-Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`. Every mailbox is optional: without its
+Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`, or later to `update --mail <file>`. Every mailbox is optional: without its
 address, nothing is sent or fetched for it.
 
 - `SUPPORT_*`: Helpdesk fetches it by IMAP into tickets and answers by SMTP.
@@ -312,8 +322,8 @@ The passwords go into the vault of `production`, the rest into `environments/pro
 
 ## Branding
 
-Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`. The sign-in
-page, Nextcloud and the apps then show the look of the customer.
+Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`, or later
+to `update --branding <file>`. The sign-in page, Nextcloud and the apps then show the look of the customer.
 
 ## Backup and restore
 
