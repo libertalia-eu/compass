@@ -22,6 +22,7 @@ For each customer:
 - A DNS domain. You choose a host suffix, for example `.acme.example`. The names `auth`, `team`, `crm`, `support`, `chat` in
   front of it, plus `cloud` (module `nextcloud`) and `office` (module `eurooffice`), must point to the server. A wildcard record
   `*.acme.example` is the simplest way.
+- An email address for Let's Encrypt: it receives the notices about the certificates (`compass_acme_email`).
 - Optional: mailboxes for Helpdesk, CRM and the system mails, an S3 bucket for backups.
 
 The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them without a login.
@@ -38,23 +39,35 @@ Use a release tag (`vMAJOR.MINOR.PATCH`). `init` pins the customer repository to
 ## 2. Create the customer repository
 
 Choose one vault password for each environment, `local` and `production`. Keep each password in a file outside git
-(`chmod 600`) or in a password manager. Never use the same password for both: `init` refuses it.
+(`chmod 600`) or in a password manager. Never use the same password for both: `init` refuses it. A password file must exist
+before `init`. To make two random ones:
 
 ```bash
-customer/setup.sh init acme ~/customers/acme --registry registry.example.org/acme \
+mkdir -p ~/.config/compass && chmod 700 ~/.config/compass
+openssl rand -base64 32 > ~/.config/compass/acme-local.pass
+openssl rand -base64 32 > ~/.config/compass/acme-production.pass
+chmod 600 ~/.config/compass/acme-*.pass
+```
+
+Then create the customer repository:
+
+```bash
+customer/setup.sh init acme ~/customers/acme \
   --vault-id local@~/.config/compass/acme-local.pass \
   --vault-id production@~/.config/compass/acme-production.pass \
   --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven"
 ```
 
 A `--vault-id` is `<environment>@<file or script>`. A script prints the password on stdout, for example
-`op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password.
+`op read op://Customers/acme-production/password`. Without `--vault-id`, `ansible-vault` asks for the password. A `~` after
+the `@` is correct: the shell leaves it, and `ansible-vault` expands it to your home folder. `customer/setup.sh --help` shows
+all commands and options.
 
 | Option | Meaning |
 | --- | --- |
 | `<name>` | The customer name: lowercase letters, digits and dashes |
 | `<directory>` | An empty or new folder for the customer repository |
-| `--registry <host/path>` | Where the image with own apps of the customer goes (see [Own apps](#own-apps)). Give it also without own apps. |
+| `--registry <host/path>` | Optional: where the image with own apps of the customer goes (see [Own apps](#own-apps)). Without own apps, leave it out. You can set it later in `customer-image.json`. |
 | `--release <tag>` | Another release than the tag of this checkout |
 | `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
 | `--rag` | Adds the module `compass-rag` |
@@ -80,7 +93,8 @@ Each environment gets its own generated secrets, for all modules, also for modul
 module later without new secrets (see [Add a module](#add-a-module)).
 
 `local` is a Linux server or virtual machine of the operator, to try the customer configuration. `production` is the server of
-the customer.
+the customer. `local` is optional: `init` always writes it, but without a test server you leave its inventory as it is and
+deploy only `production`. `--check` does not read the inventories, so the placeholders of `local` do no harm.
 
 ### Modules
 
@@ -334,7 +348,7 @@ and starts them again.
 ## Own apps
 
 Own Frappe apps of a customer go into a customer image: the product image of the release plus these apps. List them in
-`customer-image.json`:
+`customer-image.json`, with the registry of the image (also when `init` ran without `--registry`):
 
 ```json
 {

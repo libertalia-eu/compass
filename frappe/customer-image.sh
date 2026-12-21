@@ -34,7 +34,6 @@ customer="$(jq -r '.customer // ""' "$file")"
 registry="$(jq -r '.registry // ""' "$file")"
 apps="$(jq -cS '.apps // []' "$file")"
 [[ "$customer" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "$file: customer must be lower case letters, digits and hyphens (got '$customer')"
-[[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "$file: registry must be a host with an optional path, without https:// (got '$registry')"
 jq -e 'type == "array" and all(.[]; type == "object" and (.url | type == "string") and (.branch | type == "string"))' <<<"$apps" >/dev/null ||
   die "$file: apps must be a list of {\"url\": ..., \"branch\": ...}"
 # The token never goes into the customer repository (REQ-111): refuse a URL with credentials.
@@ -50,6 +49,8 @@ if [ "$apps" = "[]" ]; then
   exit 0
 fi
 
+# Own apps need the registry of the customer; without them it stays unused and may be empty.
+[[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "$file: own apps need a registry, a host with an optional path, without https:// (got '$registry')"
 release="${COMPASS_RELEASE:-$(git -C "$root" describe --tags --always)}"
 [[ "$release" =~ ^[A-Za-z0-9._-]+$ ]] || die "release name '$release' does not fit into an image tag"
 hash="$(printf '%s\n%s\n' "$apps" "$product_image" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12)"

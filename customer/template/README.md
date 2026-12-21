@@ -19,7 +19,8 @@ repository. The operator guide is `compass/docs/operator.md`. Secrets are only h
 
 Each environment has its own password; the password of `local` does not open `production`. Keep each password in a file outside
 git (`chmod 600`) or in a password manager, and give it to Ansible as `--vault-id <environment>@<file or script>`. A script prints
-the password on stdout, for example `op read op://Customers/__NAME__-production/password`.
+the password on stdout, for example `op read op://Customers/__NAME__-production/password`. A random password file:
+`openssl rand -base64 32 > <file> && chmod 600 <file>`.
 
 - Check the repository: `compass/customer/setup.sh --check . [--vault-id production@<source>]`
 - Show or change secrets: `ansible-vault view|edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`

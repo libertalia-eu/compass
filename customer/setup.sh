@@ -7,13 +7,14 @@
 # one environment each for the operator Mac (local) and for production, with its own inventory and its own vault file. Ansible
 # writes the env file and the realm on the server from both; no plain-text secret is written on the operator Mac.
 #
-#   customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]...
+#   customer/setup.sh init <name> <directory> [--registry <registry>] [--release <tag>] [--vault-id <environment>@<source>]...
 #                     [--modules "<module> ..."] [--apps "<app> ..."] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
 #                                                checkout), customer.env (modules, apps and settings, no secret),
-#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes), with
+#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes; only
+#                                                own apps need it, and it can be set there later), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
 #                                                (REQ-121, REQ-123; needs the private slot tooling compass-ci-slots, COMPASS
 #                                                REQ-127), and per environment environments/<environment>/inventory.yml and
@@ -606,6 +607,9 @@ check_repository() {
 
 # --- the command line ---
 
+# -h or --help prints the usage at the top of this file.
+case "${1:-}" in -h | --help) sed -n "2,/^set -euo pipefail/{/^set /d;s/^# \{0,1\}//;p;}" "${BASH_SOURCE[0]}"; exit 0 ;; esac
+
 # --branding <file>, --mail <file>, --rag, --apps, --modules and the options of init and --check may stand anywhere.
 branding_file="" mail_file="" rag=0 apps="" modules="$default_modules" modules_given=0 apps_given=0 registry="" release="" from="" ci=0
 vault_ids=() positional=()
@@ -731,7 +735,7 @@ if [ "$command" = modules ]; then
 fi
 
 usage="usage: customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps \"<app> ...\"] [--modules \"<module> ...\"]"
-[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> --registry <registry> [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>] [--ci]"
+[ "$command" != init ] || usage="usage: customer/setup.sh init <name> <directory> [--registry <registry>] [--release <tag>] [--vault-id <environment>@<source>]... [--modules ...] [--apps ...] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>] [--ci]"
 name="${1:?$usage}"
 # The name names the customer in file names and in the realm; keep it a DNS label.
 [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the name is a label of [a-z0-9-]: $name"
@@ -759,7 +763,7 @@ umask 077 # the directory and the files carry secrets: only the owner reads them
 
 if [ "$command" = init ]; then
   dir="${2:?$usage}"
-  [[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "--registry is the registry of the customer image, a host with an optional path, without https:// (got '$registry')"
+  [ -z "$registry" ] || [[ "$registry" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*$ ]] || die "--registry is the registry of the customer image, a host with an optional path, without https:// (got '$registry')"
   for tool in git ansible-vault; do command -v "$tool" >/dev/null || die "$tool is missing"; done
   [ "$ci" = 0 ] || command -v docker >/dev/null || die "docker is missing (init --ci writes the Compose file of the slot test with it)"
   release="${release:-$(git -C "$root" describe --tags --exact-match 2>/dev/null)}" || die "this checkout is at no release tag: give --release <tag>"
