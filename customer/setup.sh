@@ -802,7 +802,7 @@ if [ "$command" = update ]; then
   echo "next:"
   [[ "$before" == *" nextcloud "* ]] || ! has_module nextcloud || echo "  DNS: cloud.<host suffix> to the server"
   [[ "$before" == *" eurooffice "* ]] || ! has_module eurooffice || echo "  DNS: office.<host suffix> to the server"
-  [ "$modules_given$rag" = 00 ] || [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
+  [ "$modules_given$rag$apps_given" = 000 ] || [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
   echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml compass/ansible/site.yml (docs/operator.md)"
   exit 0
 fi
