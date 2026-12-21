@@ -157,7 +157,7 @@ Edit `environments/<environment>/inventory.yml` of each environment:
 | `compass_host_suffix` | The host suffix, for example `.acme.example` |
 | `compass_acme_email` | The email address for Let's Encrypt |
 | `compass_auto_reboot`, `compass_auto_reboot_hour` | Optional: restart at night when an update needs it (default: no restart) |
-| `compass_customer_branding_env` | Set by `init --branding` |
+| `compass_customer_branding_env` | Set by `init --branding` or `update --branding` |
 | `compass_registry_user` | Only for an image with own apps: the user of its registry |
 
 ## 4. Check the repository
