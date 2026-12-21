@@ -12,7 +12,8 @@
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
-#                                                checkout), customer.env (modules, apps and settings, no secret),
+#                                                checkout; when <directory> holds only this checkout as compass/,
+#                                                init adopts it as the submodule, issue #42), customer.env (modules, apps and settings, no secret),
 #                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes; only
 #                                                own apps need it, and it can be set there later), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
@@ -841,7 +842,14 @@ if [ "$command" = init ]; then
   [ "$ci" = 0 ] || command -v docker >/dev/null || die "docker is missing (init --ci writes the Compose file of the slot test with it)"
   release="${release:-$(git -C "$root" describe --tags --exact-match 2>/dev/null)}" || die "this checkout is at no release tag: give --release <tag>"
   git -C "$root" rev-parse -q --verify "$release^{commit}" >/dev/null || die "the product files know no release $release"
-  [ ! -e "$dir" ] || [ -z "$(ls -A "$dir")" ] || die "$dir is not empty"
+  # In place (issue #42): a folder that holds only this checkout as compass/ becomes the customer repository around it.
+  in_place=0
+  if [ -e "$dir" ] && [ "$(ls -A "$dir")" = compass ] && [ "$(cd "$dir/compass" && pwd -P)" = "$(cd "$root" && pwd -P)" ]; then
+    in_place=1
+    [ "$(git -C "$root" rev-parse HEAD)" = "$(git -C "$root" rev-parse "$release^{commit}")" ] || die "this checkout is not at $release: check out $release or leave out --release"
+    [ -z "$(git -C "$root" status --porcelain)" ] || die "this checkout has changes: the customer repository pins the release as it is"
+  fi
+  [ "$in_place" = 1 ] || [ ! -e "$dir" ] || [ -z "$(ls -A "$dir")" ] || die "$dir is not empty"
   [ "$ci" = 0 ] || ci_slots_dir="$(ci_slots)"
   mkdir -p "$dir"
   refuse_inside_product "$dir"
@@ -852,8 +860,13 @@ if [ "$command" = init ]; then
   git_options=()
   case "$product_url" in /*) git_options=(-c protocol.file.allow=always) ;; esac
   git init -q -b main "$dir"
+  # git adds an existing repository at compass/ without a clone; absorbgitdirs moves its .git where a cloned submodule has it.
   git -C "$dir" ${git_options[@]+"${git_options[@]}"} submodule --quiet add "$product_url" compass
-  git -C "$dir/compass" -c advice.detachedHead=false checkout -q "$release"
+  if [ "$in_place" = 1 ]; then
+    git -C "$dir" submodule --quiet absorbgitdirs
+  else
+    git -C "$dir/compass" -c advice.detachedHead=false checkout -q "$release"
+  fi
   # The shared configuration: no secret, the same for every environment.
   for file in README.md .gitignore; do fill_template "$file" "" >"$dir/$file"; done
   {
