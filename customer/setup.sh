@@ -40,13 +40,14 @@
 #                                                (rotation, see docs/operator.md); set the mailbox passwords and other added
 #                                                secrets again with secret set, or give the mailboxes with --mail
 #   customer/setup.sh update <directory> [--modules "<module> ..."] [--rag] [--apps "<app> ..."] [--mail <file>] [--branding <file>]
-#                     [--vault-id <environment>@<source>]...
+#                     [--ci] [--vault-id <environment>@<source>]...
 #                                                change a customer repository after init: each option has the
 #                                                meaning it has for init and replaces what init wrote for it; what no option
 #                                                names stays. Every secret stays: the vault of an environment with a --vault-id
 #                                                gets the generated secrets it lacks, and the vault of production the mailbox
 #                                                passwords of --mail (it asks for its password without --vault-id). A bad option
 #                                                changes nothing. Mailboxes and look are also edited in place, without update.
+#                                                --ci adds the CI of init --ci later, or writes it again after a new release.
 #   customer/setup.sh migrate <directory>
 #                                                move a customer repository of release v0.1.44 or earlier to the look per
 #                                                environment: branding/ goes to environments/<environment>/branding.env, every
@@ -637,6 +638,19 @@ ci_slots() {
   echo "$folder"
 }
 
+# write_ci <directory>: with --ci, the CI of the customer image and its slot test (REQ-121, REQ-123): the slot tooling version of
+# this release, its example workflow with the SSH URL of the repository as a variable of the repository, and the Compose file of
+# the slot from customer.env. ci_slots_dir is the checkout of the slot tooling (ci_slots).
+write_ci() {
+  local dir="$1"
+  fill_template ci-slots.version "" >"$dir/ci-slots.version"
+  mkdir -p "$dir/.forgejo/workflows" "$dir/dev/coolify-ci"
+  # shellcheck disable=SC2016 # the workflow reads the variable
+  sed 's|^      SLOT_GIT_URL: .*|      SLOT_GIT_URL: ${{ vars.SLOT_GIT_URL }} # the SSH URL of this repository, for Coolify|' \
+    "$ci_slots_dir/examples/forgejo/customer-image.yml" >"$dir/.forgejo/workflows/customer-image.yml"
+  (cd "$dir" && "$ci_slots_dir/generate-compose.sh" --customer customer.env dev/coolify-ci/docker-compose.yaml >/dev/null)
+}
+
 # check_repository <directory>: refuse a secret that is not encrypted with Ansible Vault and the vault ID of its environment, and
 # any development value (REQ-026, REQ-112). With a --vault-id the vault of that environment is decrypted into memory and checked.
 # The look and the mailboxes of each environment are checked as setup.sh render reads them (issue #46); with a --vault-id a
@@ -870,11 +884,16 @@ if [ "$command" = migrate ]; then
 fi
 
 if [ "$command" = update ]; then
-  usage="usage: customer/setup.sh update <directory> [--modules \"<module> ...\"] [--rag] [--apps \"<app> ...\"] [--mail <file>] [--branding <file>] [--vault-id <environment>@<source>]..."
+  usage="usage: customer/setup.sh update <directory> [--modules \"<module> ...\"] [--rag] [--apps \"<app> ...\"] [--mail <file>] [--branding <file>] [--ci] [--vault-id <environment>@<source>]..."
   dir="${1:?$usage}"
-  [ "$modules_given$rag$apps_given" != 000 ] || [ -n "$mail_file$branding_file" ] || die "update changes nothing without an option: $usage"
-  [ -z "$from$registry$release" ] && [ "$ci" = 0 ] || die "--from, --registry, --release and --ci belong to init"
+  [ "$modules_given$rag$apps_given$ci" != 0000 ] || [ -n "$mail_file$branding_file" ] || die "update changes nothing without an option: $usage"
+  [ -z "$from$registry$release" ] || die "--from, --registry and --release belong to init"
   command -v ansible-vault >/dev/null || die "ansible-vault is missing (it comes with Ansible)"
+  # --ci adds the CI to a repository without it, or writes it again for the slot tooling of this release.
+  if [ "$ci" = 1 ]; then
+    command -v docker >/dev/null || die "docker is missing (update --ci writes the Compose file of the slot test with it)"
+    ci_slots_dir="$(ci_slots)"
+  fi
   # The options, before shared_read sets the values of the repository.
   given_modules="$modules" given_apps="$apps" given_branding="$branding_file"
   shared_read "$dir"
@@ -963,11 +982,16 @@ if [ "$command" = update ]; then
       echo "written: $dir/environments/$environment/branding.env"
     done
   fi
+  if [ "$ci" = 1 ]; then
+    write_ci "$dir"
+    echo "written: $dir/.forgejo/workflows/customer-image.yml, $dir/dev/coolify-ci/docker-compose.yaml, $dir/ci-slots.version"
+  fi
   check_repository "$dir"
   echo "next:"
   [[ "$before" == *" nextcloud "* ]] || ! has_module nextcloud || echo "  DNS: cloud.<host suffix> to the server"
   [[ "$before" == *" eurooffice "* ]] || ! has_module eurooffice || echo "  DNS: office.<host suffix> to the server"
-  [ "$modules_given$rag$apps_given" = 000 ] || [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
+  [ "$ci" = 1 ] || [ "$modules_given$rag$apps_given" = 000 ] || [ ! -d "$dir/.forgejo" ] || echo "  CI: ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml"
+  [ "$ci" = 0 ] || echo "  CI: set the secrets and variables of README.md on Forgejo"
   echo "  commit, then deploy: ansible-playbook -i environments/<environment>/inventory.yml compass/ansible/site.yml (docs/operator.md)"
   exit 0
 fi
@@ -1077,16 +1101,7 @@ if [ "$command" = init ]; then
     ansible-vault view --vault-id "$(vault_source local)" "$(vault_file "$dir" production)" >/dev/null 2>&1; then
     die "the vault password of local decrypts production: choose another password for one of them and run customer/setup.sh secrets"
   fi
-  # With --ci, the CI of the customer image and its slot test (REQ-121, REQ-123): the example workflow of the pinned slot tooling,
-  # with the SSH URL of the repository as a variable of the repository, and the Compose file of the slot.
-  if [ "$ci" = 1 ]; then
-    fill_template ci-slots.version "" >"$dir/ci-slots.version"
-    mkdir -p "$dir/.forgejo/workflows" "$dir/dev/coolify-ci"
-    # shellcheck disable=SC2016 # the workflow reads the variable
-    sed 's|^      SLOT_GIT_URL: .*|      SLOT_GIT_URL: ${{ vars.SLOT_GIT_URL }} # the SSH URL of this repository, for Coolify|' \
-      "$ci_slots_dir/examples/forgejo/customer-image.yml" >"$dir/.forgejo/workflows/customer-image.yml"
-    (cd "$dir" && "$ci_slots_dir/generate-compose.sh" --customer customer.env dev/coolify-ci/docker-compose.yaml >/dev/null)
-  fi
+  [ "$ci" = 0 ] || write_ci "$dir"
   echo "written: the customer repository $name in $dir"
   echo "check:   customer/setup.sh --check $dir"
   echo "next:    fill in environments/<environment>/inventory.yml, mail.env and branding.env, and commit (compass/docs/operator.md)"

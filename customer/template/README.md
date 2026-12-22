@@ -12,8 +12,8 @@ repository. The operator guide is `compass/docs/operator.md`. Secrets are only h
 | `environments/<environment>/mail.env` | Mailboxes of the environment, without their passwords |
 | `environments/<environment>/branding.env` | Look of the environment; its logos lie next to it |
 | `environments/<environment>/group_vars/all/vault.yml` | All secrets of the environment, encrypted with the vault ID `<environment>` |
-| `.forgejo/workflows/customer-image.yml`, `ci-slots.version` | With `init --ci`: build the customer image, test it on a slot |
-| `dev/coolify-ci/docker-compose.yaml` | With `init --ci`: Compose file of the slot test, generated from `customer.env` |
+| `.forgejo/workflows/customer-image.yml`, `ci-slots.version` | With `init --ci` or `update --ci`: build the customer image, test it on a slot |
+| `dev/coolify-ci/docker-compose.yaml` | With `init --ci` or `update --ci`: Compose file of the slot test, generated from `customer.env` |
 
 ## Vault passwords
 
@@ -47,7 +47,7 @@ commit, deploy.
 
 ## CI
 
-Only with `init --ci`; it needs access to the private repository `libertalia-eu/compass-ci-slots`. A pull request builds the customer image, tests it on a slot and frees the slot; a merge to `main` builds the image the operator
+Only with `init --ci` or `compass/customer/setup.sh update . --ci`; it needs access to the private repository `libertalia-eu/compass-ci-slots`. A pull request builds the customer image, tests it on a slot and frees the slot; a merge to `main` builds the image the operator
 deploys. Without own apps in `customer-image.json` nothing is built and the product image of the pinned release runs. After a
 change of `COMPOSE_FILE` or `COMPASS_APPS`, or a new release, write the Compose file of the slot again and commit it:
 `ci-slots/generate-compose.sh --customer customer.env dev/coolify-ci/docker-compose.yaml` (clone `compass-ci-slots` at the tag of
