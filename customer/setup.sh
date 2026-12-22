@@ -13,8 +13,9 @@
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
-#                                                checkout; when <directory> holds only this checkout as compass/,
-#                                                init adopts it as the submodule), customer.env (modules, apps and settings, no secret),
+#                                                checkout; when <directory> holds this checkout as compass/,
+#                                                init adopts it as the submodule; other files stay
+#                                                untouched, a path that init writes is refused), customer.env (modules, apps and settings, no secret),
 #                                                customer-image.json (own apps; <registry> is where its image goes; only
 #                                                own apps need it, and it can be set there later), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
@@ -842,14 +843,22 @@ if [ "$command" = init ]; then
   [ "$ci" = 0 ] || command -v docker >/dev/null || die "docker is missing (init --ci writes the Compose file of the slot test with it)"
   release="${release:-$(git -C "$root" describe --tags --exact-match 2>/dev/null)}" || die "this checkout is at no release tag: give --release <tag>"
   git -C "$root" rev-parse -q --verify "$release^{commit}" >/dev/null || die "the product files know no release $release"
-  # In place (issue #42): a folder that holds only this checkout as compass/ becomes the customer repository around it.
+  # In place (issue #42): a folder that holds this checkout as compass/ becomes the customer repository around it.
   in_place=0
-  if [ -e "$dir" ] && [ "$(ls -A "$dir")" = compass ] && [ "$(cd "$dir/compass" && pwd -P)" = "$(cd "$root" && pwd -P)" ]; then
+  if [ -d "$dir/compass" ] && [ "$(cd "$dir/compass" && pwd -P)" = "$(cd "$root" && pwd -P)" ]; then
     in_place=1
     [ "$(git -C "$root" rev-parse HEAD)" = "$(git -C "$root" rev-parse "$release^{commit}")" ] || die "this checkout is not at $release: check out $release or leave out --release"
     [ -z "$(git -C "$root" status --porcelain)" ] || die "this checkout has changes: the customer repository pins the release as it is"
   fi
-  [ "$in_place" = 1 ] || [ ! -e "$dir" ] || [ -z "$(ls -A "$dir")" ] || die "$dir is not empty"
+  # Like git init, init refuses only the paths it writes itself (issue #50); every other file stays untouched and untracked.
+  written="customer.env customer-image.json environments branding .gitignore .gitmodules README.md .git"
+  [ "$in_place" = 1 ] || written="$written compass"
+  [ "$ci" = 0 ] || written="$written ci-slots.version .forgejo/workflows/customer-image.yml dev/coolify-ci/docker-compose.yaml"
+  conflicts=""
+  for path in $written; do
+    [ ! -e "$dir/$path" ] && [ ! -L "$dir/$path" ] || conflicts="$conflicts$dir/$path exists; init writes it"$'\n'
+  done
+  [ -z "$conflicts" ] || die "$(printf '%s' "$conflicts" | sed '2,$s/^/ERROR: /')"
   [ "$ci" = 0 ] || ci_slots_dir="$(ci_slots)"
   mkdir -p "$dir"
   refuse_inside_product "$dir"
