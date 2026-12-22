@@ -11,6 +11,8 @@ all:
       ansible_host: 203.0.113.10
       ansible_user: root
       compass_public_ip: 203.0.113.10
+      # The public IPv6 of the server, when the names have AAAA records to it (compass/docs/operator.md, DNS):
+      # compass_public_ipv6: 2001:db8::10
       # The names auth, team, crm, ... in front of it point to the server (compass/docs/operator.md).
       compass_host_suffix: .__NAME__.example
       compass_acme_email: ops@example.com

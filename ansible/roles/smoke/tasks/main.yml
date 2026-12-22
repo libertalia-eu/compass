@@ -12,6 +12,27 @@
   until: compass_oidc.status is defined and compass_oidc.status == 200
   failed_when: compass_oidc.status | default(0) != 200 or compass_oidc.json.issuer != 'https://auth' ~ compass_host_suffix ~ '/realms/' ~ compass_realm
 
+# The name alone takes whichever address the operator's machine prefers; curl --resolve pins each address of the server.
+- name: Each address answers HTTPS with a valid certificate
+  ansible.builtin.command:
+    argv: [curl, -fsS, -o, /dev/null, --resolve, "auth{{ compass_host_suffix }}:443:[{{ item }}]",
+           "https://auth{{ compass_host_suffix }}/realms/{{ compass_realm }}/.well-known/openid-configuration"]
+  loop: "{{ compass_public_addresses }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Each address sends plain HTTP to HTTPS
+  ansible.builtin.command:
+    argv: [curl, -sS, -o, /dev/null, -w, "%{http_code}", --resolve, "auth{{ compass_host_suffix }}:80:[{{ item }}]",
+           "http://auth{{ compass_host_suffix }}/"]
+  loop: "{{ compass_public_addresses }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: compass_redirect
+  failed_when: compass_redirect.stdout not in ['301', '302', '307', '308']
+
 - name: Nextcloud is installed
   ansible.builtin.uri:
     url: "https://cloud{{ compass_host_suffix }}/status.php"
@@ -29,14 +50,6 @@
   become: false
   register: compass_frappe
   failed_when: "'pong' not in compass_frappe.content"
-
-- name: Plain HTTP goes to HTTPS
-  ansible.builtin.uri:
-    url: "http://auth{{ compass_host_suffix }}/"
-    follow_redirects: none
-    status_code: [301, 302, 307, 308]
-  delegate_to: localhost
-  become: false
 
 - name: The development test users do not exist (REQ-026)
   ansible.builtin.uri:
