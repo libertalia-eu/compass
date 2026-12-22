@@ -200,8 +200,21 @@ The playbook:
 4. Runs smoke tests over HTTPS (realm, Nextcloud, Frappe, redirect from HTTP, no test users) and a port scan from outside that
    requires that only 22, 80 and 443 answer.
 
-Traefik gets the certificates from Let's Encrypt (HTTP-01 over port 80). `compass_acme_ca` in the inventory selects the staging
-server of Let's Encrypt for a test.
+Traefik gets the certificates from Let's Encrypt (HTTP-01 over port 80). For a first test, use the staging server of Let's
+Encrypt: it has higher rate limits, but no browser trusts its certificates. Set in the inventory (the template has the line
+commented out):
+
+```yaml
+      compass_acme_ca: https://acme-staging-v02.api.letsencrypt.org/directory
+```
+
+To switch back to the real certificates, remove the line, then remove the stored staging certificates on the server and
+deploy again. Traefik keeps a certificate until it expires, also after the change of the server:
+
+```bash
+docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=compass --filter label=com.docker.compose.service=traefik)
+docker volume rm compass_traefik-acme
+```
 
 The admin passwords of Keycloak, Nextcloud and Frappe are in the vault:
 `ansible-vault view --vault-id production@<source> environments/production/group_vars/all/vault.yml`. Agree with the customer

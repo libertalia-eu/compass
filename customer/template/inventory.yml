@@ -14,6 +14,9 @@ all:
       # The names auth, team, crm, ... in front of it point to the server (compass/docs/operator.md).
       compass_host_suffix: .__NAME__.example
       compass_acme_email: ops@example.com
+      # A first test against the staging server of Let's Encrypt, whose certificates no browser trusts but which has higher
+      # rate limits; to switch back, remove the line and the stored certificates (compass/docs/operator.md, section 5):
+      # compass_acme_ca: https://acme-staging-v02.api.letsencrypt.org/directory
       # Security updates install by themselves; restart at night only when a kernel update needs it:
       # compass_auto_reboot: false
       # compass_auto_reboot_hour: 3
