@@ -1,0 +1,8 @@
+# The collections the playbook uses beyond ansible-core, at least the versions the tests run with:
+#   ansible-galaxy collection install -r compass/ansible/requirements.yml
+# The full ansible package ships both; ansible-core alone needs this step.
+collections:
+  - name: ansible.posix # ansible.posix.firewalld
+    version: ">=2.2.2"
+  - name: community.docker # community.docker.docker_compose_v2
+    version: ">=5.4.1"

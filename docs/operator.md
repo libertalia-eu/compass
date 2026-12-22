@@ -12,7 +12,8 @@ The product files of `compass` are a submodule of it, pinned to a release tag.
 On your machine (the operator machine, macOS or Linux):
 
 - `git`, `bash`, `jq`, `openssl`
-- Ansible (`ansible-playbook`, `ansible-vault`)
+- Ansible: the full `ansible` package, or `ansible-core` 2.22 or later plus the collections of
+  `compass/ansible/requirements.yml` (see [Deploy](#5-deploy))
 - An SSH key that the server accepts for `root`
 
 For each customer:
@@ -180,9 +181,13 @@ Before the first run, the DNS names must point to the server. From the root of t
 
 ```bash
 git submodule update --init
+ansible-galaxy collection install -r compass/ansible/requirements.yml
 ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/production/inventory.yml compass/ansible/site.yml \
   --vault-id production@~/.config/compass/acme-production.pass
 ```
+
+`ansible-galaxy` installs the collections `ansible.posix` and `community.docker` that the playbook needs beyond `ansible-core`.
+With the full `ansible` package they are already there, and the command changes nothing.
 
 The playbook:
 
