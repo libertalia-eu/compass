@@ -37,8 +37,10 @@ mkdir -p ~/customers/acme && cd ~/customers/acme
 git clone --branch <release tag> https://github.com/libertalia-eu/compass
 ```
 
-Use a release tag (`vMAJOR.MINOR.PATCH`). Put nothing else into the folder. In the next step, `init` makes the folder the
-customer repository and this checkout its submodule `compass/`, pinned to the tag of the checkout.
+Use a release tag (`vMAJOR.MINOR.PATCH`). In the next step, `init` makes the folder the customer repository and this checkout
+its submodule `compass/`, pinned to the tag of the checkout. Other files in the folder, for example your notes, stay as they are
+and untracked: you decide at the first commit. `init` stops and names each path that it would write and that exists already
+(see the table of section 2, and `.git`, `.gitignore`, `.gitmodules`, `README.md`).
 
 ## 2. Create the customer repository
 
@@ -70,9 +72,9 @@ all commands and options.
 | Option | Meaning |
 | --- | --- |
 | `<name>` | The customer name: lowercase letters, digits and dashes |
-| `<directory>` | The folder that holds only this checkout as `compass/` (`.` above), or an empty or new folder: then `init` clones `compass` into it |
+| `<directory>` | The folder that holds this checkout as `compass/` (`.` above), or a folder without `compass/`: then `init` clones `compass` into it |
 | `--registry <host/path>` | Optional: where the image with own apps of the customer goes (see [Own apps](#own-apps)). Without own apps, leave it out. You can set it later in `customer-image.json`. |
-| `--release <tag>` | Another release than the tag of this checkout. Only for an empty or new folder. |
+| `--release <tag>` | Another release than the tag of this checkout. Only for a folder without `compass/`. |
 | `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
 | `--rag` | Adds the module `compass-rag` |
 | `--apps "<app> ..."` | The product apps. Default: all apps except ERPNext and its apps. |
