@@ -20,13 +20,32 @@ For each customer:
 
 - A server with Ubuntu 26.04 or AlmaLinux 10, reachable over SSH, with a public IPv4 address. Ports 22, 80 and 443 must be
   reachable from the internet.
-- A DNS domain. You choose a host suffix, for example `.acme.example`. The names `auth`, `team`, `crm`, `support`, `chat` in
-  front of it, plus `cloud` (module `nextcloud`) and `office` (module `eurooffice`), must point to the server. A wildcard record
-  `*.acme.example` is the simplest way.
+- A DNS domain. You choose a host suffix, for example `.acme.example`, and point names in front of it to the server (see
+  [DNS](#dns)).
 - An email address for Let's Encrypt: it receives the notices about the certificates (`compass_acme_email`).
-- Optional: mailboxes for Helpdesk, CRM and the system mails, an S3 bucket for backups.
+- Optional: mailboxes for Helpdesk, CRM and the system mails, an S3 bucket for backups. You need no file for them before
+  `init`: you fill them in after it, in the files of each environment (section 3).
 
 The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them without a login.
+
+### DNS
+
+Each name must resolve directly to the public IPv4 address of the server (`compass_public_ip`) with an A record. The deploy
+checks this before it starts and stops when a name resolves to another address.
+
+- **No proxy or CDN.** With a proxied record (for example Cloudflare with the orange cloud), the name resolves to the proxy, and
+  the deploy stops. Set such records to "DNS only". Running behind a proxy is not supported.
+- **IPv4 only.** The deploy, its smoke tests and the port scan check only IPv4. Do not set AAAA records for these names: Let's
+  Encrypt prefers an AAAA record, and nothing checks that the server answers there, so a certificate can fail.
+- **Names.** A wildcard A record `*.acme.example` covers all of them and is the simplest way. Else set these A records:
+
+| Name | Needed |
+| --- | --- |
+| `auth.acme.example` | Always: Keycloak, the sign-in |
+| `team.acme.example` | Always: the Frappe site |
+| `crm.acme.example`, `support.acme.example`, `chat.acme.example` | Always: the deploy checks them, also when the app `crm`, `helpdesk` or `raven` is not installed. Only an installed app gets its route and its certificate. |
+| `cloud.acme.example` | With the module `nextcloud` |
+| `office.acme.example` | With the module `eurooffice` |
 
 ## 1. Get the product files
 
@@ -120,7 +139,7 @@ The base is `compose.yaml`: Traefik, Keycloak (sign-in) and Frappe (the apps). E
 | `compass-rag` | `compose.compass-rag.yaml` | | |
 
 Without `nextcloud` the apps show no Nextcloud entry, and Traefik has no route `cloud.`. The same applies to `office.` without
-`eurooffice`.
+`eurooffice`. **Without `backup`, nothing is backed up**: no database and no volume (see [Backup and restore](#backup-and-restore)).
 
 ### Product apps
 
@@ -184,11 +203,14 @@ compass/customer/setup.sh --check . --vault-id production@~/.config/compass/acme
 `--check` refuses a secret that is not encrypted with the vault ID of its environment, any development value of the product,
 a choice of modules that cannot run, ERPNext without a chart of accounts, and a `mail.env` or `branding.env` that cannot work
 (a mail server without host, port or security, a bad color, a missing logo file). With `--vault-id` it also checks the vault
-of that environment, and that each mailbox with an address has its password there. Then commit the repository and push it to a private git server.
+of that environment, and that each mailbox with an address has its password there.
+
+Then commit the repository. The deploy does not need a push: it runs from your local copy. Push when the customer repository
+has its private git server, so that the configuration is not only on your machine.
 
 ## 5. Deploy
 
-Before the first run, the DNS names must point to the server. From the root of the customer repository:
+Before the first run, the DNS names must point to the server (see [DNS](#dns)). From the root of the customer repository:
 
 ```bash
 git submodule update --init
@@ -387,7 +409,8 @@ To import an existing branding file (the format of `branding/branding.env.exampl
 ## Backup and restore
 
 The module `backup` backs up every night (default `0 2 * * *`) the databases of Keycloak, Frappe and Nextcloud and the volumes of
-Nextcloud and Frappe. Set in `customer.env`:
+Nextcloud and Frappe. Without the module, nothing is backed up: add it with `setup.sh update . --modules "<module> ... backup"` (see
+[Change a customer system](#change-a-customer-system)). Set in `customer.env`:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
