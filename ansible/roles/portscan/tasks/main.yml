@@ -1,4 +1,4 @@
-# Seen from outside, from the operator's machine: only 22, 80 and 443 answer.
+# Seen from outside, from the operator's machine: only 22, 80 and 443 answer, on IPv4 and on the IPv6 of the inventory.
 - name: Require the public address of the server
   ansible.builtin.assert:
     that: compass_public_ip is defined
@@ -6,20 +6,20 @@
 
 - name: SSH and web ports answer
   ansible.builtin.wait_for:
-    host: "{{ compass_public_ip }}"
-    port: "{{ item }}"
+    host: "{{ item.0 }}"
+    port: "{{ item.1 }}"
     timeout: 10
-  loop: [22, 80, 443]
+  loop: "{{ compass_public_addresses | product([22, 80, 443]) | list }}"
   delegate_to: localhost
   become: false
 
 - name: Every other port stays closed
   ansible.builtin.wait_for:
-    host: "{{ compass_public_ip }}"
-    port: "{{ item }}"
+    host: "{{ item.0 }}"
+    port: "{{ item.1 }}"
     state: stopped
     timeout: 4
-  loop: "{{ compass_closed_ports }}"
+  loop: "{{ compass_public_addresses | product(compass_closed_ports) | list }}"
   delegate_to: localhost
   become: false
   register: compass_scan

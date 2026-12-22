@@ -18,8 +18,8 @@ On your machine (the operator machine, macOS or Linux):
 
 For each customer:
 
-- A server with Ubuntu 26.04 or AlmaLinux 10, reachable over SSH, with a public IPv4 address. Ports 22, 80 and 443 must be
-  reachable from the internet.
+- A server with Ubuntu 26.04 or AlmaLinux 10, reachable over SSH, with a public IPv4 address and optionally a public IPv6
+  address. Ports 22, 80 and 443 must be reachable from the internet.
 - A DNS domain. You choose a host suffix, for example `.acme.example`, and point names in front of it to the server (see
   [DNS](#dns)).
 - An email address for Let's Encrypt: it receives the notices about the certificates (`compass_acme_email`).
@@ -33,11 +33,18 @@ The product images are public on `ghcr.io/libertalia-eu`. A deploy pulls them wi
 Each name must resolve directly to the public IPv4 address of the server (`compass_public_ip`) with an A record. The deploy
 checks this before it starts and stops when a name resolves to another address.
 
+Choose one of two modes:
+
+- **IPv4 only** (`compass_public_ipv6` not set). Set no AAAA record for these names. The deploy stops when it finds one: Let's
+  Encrypt prefers an AAAA record, and the certificate would fail.
+- **IPv4 and IPv6** (`compass_public_ipv6` set to the public IPv6 address of the server). Each name needs the A record and an
+  AAAA record to this IPv6 address. The deploy stops when an AAAA record is missing or points to another address. The smoke
+  tests and the port scan then run over IPv4 and over IPv6, so the machine you deploy from needs IPv6, too.
+
 - **No proxy or CDN.** With a proxied record (for example Cloudflare with the orange cloud), the name resolves to the proxy, and
   the deploy stops. Set such records to "DNS only". Running behind a proxy is not supported.
-- **IPv4 only.** The deploy, its smoke tests and the port scan check only IPv4. Do not set AAAA records for these names: Let's
-  Encrypt prefers an AAAA record, and nothing checks that the server answers there, so a certificate can fail.
-- **Names.** A wildcard A record `*.acme.example` covers all of them and is the simplest way. Else set these A records:
+- **Names.** A wildcard record `*.acme.example` (A, and AAAA with IPv6) covers all of them and is the simplest way. Else set
+  these records:
 
 | Name | Needed |
 | --- | --- |
@@ -184,6 +191,7 @@ Edit `environments/<environment>/inventory.yml` of each environment:
 | Key | Value |
 | --- | --- |
 | `ansible_host`, `compass_public_ip` | The public IPv4 address of the server |
+| `compass_public_ipv6` | Optional: the public IPv6 address of the server, when the names have AAAA records (see [DNS](#dns)) |
 | `ansible_user` | `root`, with your SSH key |
 | `compass_host_suffix` | The host suffix, for example `.acme.example` |
 | `compass_acme_email` | The email address for Let's Encrypt |
@@ -224,14 +232,15 @@ With the full `ansible` package they are already there, and the command changes 
 
 The playbook:
 
-1. Hardens the server: SSH with keys only, a firewall with 22, 80 and 443 open, fail2ban (five failures in ten minutes lock an
-   address out for one hour), automatic security updates of the operating system.
+1. Hardens the server: SSH with keys only, a firewall with 22, 80 and 443 open (IPv4 and IPv6), fail2ban (five failures in ten
+   minutes lock an address out for one hour), automatic security updates of the operating system.
 2. Installs Docker and copies the product files of the release to the server. The server fetches nothing from GitHub except the
    images.
 3. Checks the customer repository with `setup.sh --check`, writes the env file and the Keycloak realm on the server from
    `customer.env` and the vault, and starts the system. No plain-text secret is written on your machine.
 4. Runs smoke tests over HTTPS (realm, Nextcloud, Frappe, redirect from HTTP, no test users) and a port scan from outside that
-   requires that only 22, 80 and 443 answer.
+   requires that only 22, 80 and 443 answer. With `compass_public_ipv6`, the certificate, the redirect and the port scan are
+   checked on the IPv4 and on the IPv6 address.
 
 Traefik gets the certificates from Let's Encrypt (HTTP-01 over port 80). For a first test, use the staging server of Let's
 Encrypt: it has higher rate limits, but no browser trusts its certificates. Set in the inventory (the template has the line

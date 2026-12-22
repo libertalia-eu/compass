@@ -11,16 +11,16 @@
   ansible.builtin.include_tasks: configuration.yml
 
 - name: Every name of the system points to the server (Let's Encrypt asks for a certificate right at the start)
-  ansible.builtin.command: python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' {{ item }}{{ compass_host_suffix }}
-  loop: >-
-    {{ compass_dns_labels
-       | difference([] if 'compose.nextcloud.yaml' in compass_compose_files else ['cloud'])
-       | difference([] if 'compose.eurooffice.yaml' in compass_compose_files else ['office']) }}
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3', role_path ~ '/files/check_dns.py', compass_public_ip, compass_public_ipv6 | default('')]
+         + (compass_dns_labels
+            | difference([] if 'compose.nextcloud.yaml' in compass_compose_files else ['cloud'])
+            | difference([] if 'compose.eurooffice.yaml' in compass_compose_files else ['office'])
+            | map('regex_replace', '$', compass_host_suffix)) }}
   delegate_to: localhost
   become: false
   changed_when: false
-  register: compass_dns
-  failed_when: compass_dns.rc != 0 or compass_dns.stdout != compass_public_ip
 
 - name: Resolve the release to a commit
   ansible.builtin.command: git -C {{ playbook_dir }}/.. rev-parse --short=12 {{ compass_release }}^{commit}

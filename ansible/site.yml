@@ -5,6 +5,9 @@
 - name: Install the base of a customer system
   hosts: all
   become: true
+  vars:
+    # The smoke tests and the port scan run over each address: IPv4, and IPv6 when the inventory sets one (issue #59).
+    compass_public_addresses: "{{ [compass_public_ip] + ([compass_public_ipv6] if compass_public_ipv6 | default('') else []) }}"
   roles:
     - hardening
     - updates
