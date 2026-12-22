@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Creates the configuration of a customer system (REQ-026): an env file for docker compose and a realm file for Keycloak without
+# Creates the configuration of a customer system: an env file for docker compose and a realm file for Keycloak without
 # the test users. Every secret is generated for this customer; the development values of compose.yaml and the realm file never
 # reach a customer system, and --check refuses them.
 #
-# The customer repository (COMPASS REQ-112): one private git repository per customer holds its configuration without secrets and
-# one environment each for the operator Mac (local) and for production, with its own inventory and its own vault file. Ansible
-# writes the env file and the realm on the server from both; no plain-text secret is written on the operator Mac.
+# The customer repository: one private git repository per customer holds its configuration without secrets and two
+# environments, each with its own inventory and its own vault file: local, a Linux server or virtual machine of the operator to
+# try the configuration, and production, the server of the customer. Ansible writes the env file and the realm on the server
+# from both; no plain-text secret is written on the operator machine.
 #
 #   customer/setup.sh init <name> <directory> [--registry <registry>] [--release <tag>] [--vault-id <environment>@<source>]...
 #                     [--modules "<module> ..."] [--apps "<app> ..."] [--rag] [--branding <file>] [--mail <file>] [--from <env-file>]
@@ -13,17 +14,16 @@
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
 #                                                checkout; when <directory> holds only this checkout as compass/,
-#                                                init adopts it as the submodule, issue #42), customer.env (modules, apps and settings, no secret),
-#                                                customer-image.json (own apps, REQ-111; <registry> is where its image goes; only
+#                                                init adopts it as the submodule), customer.env (modules, apps and settings, no secret),
+#                                                customer-image.json (own apps; <registry> is where its image goes; only
 #                                                own apps need it, and it can be set there later), with
 #                                                --ci the CI workflow of the customer image and the Compose file of its slot test
-#                                                (REQ-121, REQ-123; needs the private slot tooling compass-ci-slots, COMPASS
-#                                                REQ-127), and per environment environments/<environment>/inventory.yml and
+#                                                (needs the private slot tooling compass-ci-slots), and per environment environments/<environment>/inventory.yml and
 #                                                group_vars/all/vault.yml with its generated secrets, encrypted with the vault ID
 #                                                <environment>. A --vault-id names where the password of one environment comes
 #                                                from (a file outside git or a password manager script, as ansible-vault takes it);
 #                                                without one, ansible-vault asks. The mailboxes of --mail go to production only.
-#                                                With --from <env-file> (an env file of the form below, from before REQ-112),
+#                                                With --from <env-file> (an env file of the form below),
 #                                                production keeps the secrets of that file and of its realm instead of new ones,
 #                                                and its settings become customer.env; give the --mail and --branding files of
 #                                                that customer again.
@@ -33,7 +33,7 @@
 #                                                with their passwords
 #   customer/setup.sh update <directory> [--modules "<module> ..."] [--rag] [--apps "<app> ..."] [--mail <file>] [--branding <file>]
 #                     [--vault-id <environment>@<source>]...
-#                                                change a customer repository after init (COMPASS REQ-128): each option has the
+#                                                change a customer repository after init: each option has the
 #                                                meaning it has for init and replaces what init wrote for it; what no option
 #                                                names stays. Every secret stays: the vault of an environment with a --vault-id
 #                                                gets the generated secrets it lacks, and the vault of production the mailbox
@@ -46,17 +46,17 @@
 #                                                files on the server
 #   customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps "<app> ..."] [--modules "<module> ..."]
 #                                                write <directory>/compass-<name>.env and <directory>/realm-libertalia.json;
-#                                                with --modules only these modules besides the base (REQ-109), from
+#                                                with --modules only these modules besides the base, from
 #                                                nextcloud, eurooffice (needs nextcloud), backup and compass-rag; without it
 #                                                nextcloud, eurooffice and backup. The env file names their Compose files as
 #                                                COMPOSE_FILE and holds no secret of a module that is not chosen;
 #                                                with --apps only these product apps (for example "crm raven") on the
-#                                                Frappe site, without it all of them (REQ-110);
+#                                                Frappe site, without it all of them;
 #                                                with a branding.env (branding/branding.env.example) also the look of the
-#                                                customer (REQ-036): stylesheet, name in the realm, colors for Nextcloud;
+#                                                customer: stylesheet, name in the realm, colors for Nextcloud;
 #                                                with a mail.env (customer/mail.env.example) the optional mailboxes
-#                                                of the customer (REQ-056, REQ-066): without it, no mail is sent or fetched;
-#                                                with --rag the LangDock search compass-rag runs too (REQ-086): the same as the
+#                                                of the customer: without it, no mail is sent or fetched;
+#                                                with --rag the LangDock search compass-rag runs too: the same as the
 #                                                module compass-rag; without it no container and no search data exist
 #   customer/setup.sh --check <env-file>     fail when the configuration holds a development value or a choice of modules
 #                                            that cannot run; <env-file> may be /dev/stdin
