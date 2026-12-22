@@ -8,10 +8,10 @@ repository. The operator guide is `compass/docs/operator.md`. Secrets are only h
 | `compass/` | The product files: submodule of `compass`, pinned to a release tag |
 | `customer.env` | Modules, product apps and other settings, the same for every environment; no secret |
 | `customer-image.json` | Own apps of the customer and the registry of its image |
-| `branding/` | The look of the customer, if any |
 | `environments/<environment>/inventory.yml` | Server and settings of `local` and `production`; no secret |
-| `environments/<environment>/group_vars/all/vault.yml` | Secrets of the environment, encrypted with the vault ID `<environment>` |
-| `environments/production/mail.env` | Mailboxes of the customer without their passwords, if any |
+| `environments/<environment>/mail.env` | Mailboxes of the environment, without their passwords |
+| `environments/<environment>/branding.env` | Look of the environment; its logos lie next to it |
+| `environments/<environment>/group_vars/all/vault.yml` | All secrets of the environment, encrypted with the vault ID `<environment>` |
 | `.forgejo/workflows/customer-image.yml`, `ci-slots.version` | With `init --ci`: build the customer image, test it on a slot |
 | `dev/coolify-ci/docker-compose.yaml` | With `init --ci`: Compose file of the slot test, generated from `customer.env` |
 
@@ -23,14 +23,14 @@ the password on stdout, for example `op read op://Customers/__NAME__-production/
 `openssl rand -base64 32 > <file> && chmod 600 <file>`.
 
 - Check the repository: `compass/customer/setup.sh --check . [--vault-id production@<source>]`
-- Show or change secrets: `ansible-vault view|edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`
-- The token of the registry of the customer image goes into the vault as `compass_registry_token: '<token>'` (outside
-  `compass_secrets`), its user as `compass_registry_user` into the inventory.
+- Set one secret, for example a mailbox password, an S3 key or `compass_registry_token` (it asks without echo):
+  `compass/customer/setup.sh secret set . production SUPPORT_PASSWORD --vault-id production@<source>`
+- Show the secrets: `ansible-vault view --vault-id production@<source> environments/production/group_vars/all/vault.yml`
 - New secrets for one environment: `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<source>`.
   After a leak of a vault password this is not enough: see "Rotate the secrets" in `compass/docs/operator.md`.
-- Change modules, apps, mailboxes or the look, and keep every secret: `compass/customer/setup.sh update . [--modules "<module> ..."]
-  [--apps "<app> ..."] [--mail <file>] [--branding <file>] --vault-id local@<source> --vault-id production@<source>`
-  ("Change a customer system" in `compass/docs/operator.md`).
+- Mailboxes and look: edit `mail.env` and `branding.env` of the environment in place. Modules and apps, keeping every secret:
+  `compass/customer/setup.sh update . [--modules "<module> ..."] [--apps "<app> ..."] --vault-id local@<source>
+  --vault-id production@<source>` ("Change a customer system" in `compass/docs/operator.md`).
 
 ## Deploy
 
@@ -42,7 +42,8 @@ ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/prod
 ```
 
 Ansible writes the env file and the realm on the server from `customer.env` and the vault. No plain-text secret is written on
-the operator Mac. A new release: `git -C compass fetch --tags && git -C compass checkout <tag>`, commit, deploy.
+the operator machine. A new release: `git -C compass fetch --tags && git -C compass checkout <tag>`, `compass/customer/setup.sh migrate .`,
+commit, deploy.
 
 ## CI
 

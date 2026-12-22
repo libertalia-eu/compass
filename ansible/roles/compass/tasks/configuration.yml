@@ -23,6 +23,14 @@
   ansible.builtin.set_fact:
     compass_compose_files: "{{ lookup('ansible.builtin.ini', 'COMPOSE_FILE', type='properties', file=compass_customer_repo + '/customer.env').split(':') + ['compose.customer.yaml'] }}"
 
+# The look of the environment (issue #46): environments/<environment>/branding.env; without any value the default look applies.
+- name: Find the look of the environment
+  ansible.builtin.set_fact:
+    compass_branding_env: "{{ compass_customer_repo }}/environments/{{ compass_environment }}/branding.env"
+    compass_branding: >-
+      {{ lookup('ansible.builtin.file', compass_customer_repo + '/environments/' + compass_environment + '/branding.env', errors='ignore')
+         | default('', true) is regex('(?m)^BRAND_[A-Z_]+=.') }}
+
 - name: Render the env file and the realm from the shared configuration and the vault
   ansible.builtin.command: "{{ role_path }}/../../../customer/setup.sh render {{ compass_customer_repo }} {{ compass_environment }} {{ item }} {{ compass_install_dir }}/config"
   environment: "{{ compass_secrets | combine({'COMPASS_SECRET_KEYS': compass_secrets.keys() | join(' ')}) }}"

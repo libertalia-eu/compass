@@ -1,9 +1,16 @@
-# The files that customer/setup.sh --branding wrote next to the customer env file: stylesheet, logo, favicon and
-# branding-<name>.env. compass_customer_branding_env names that env file; the others lie next to it.
-- name: Read the branding file of the customer
+# The look of the environment (REQ-036, issue #46): environments/<environment>/branding.env of the customer repository with its
+# images next to it. The stylesheet of the sign-in is rendered from it; logo and favicon go to the server for Nextcloud.
+- name: Read the branding file of the environment
   ansible.builtin.set_fact:
-    compass_branding_text: "{{ lookup('ansible.builtin.file', compass_customer_branding_env) }}"
-    compass_branding_dir: "{{ compass_customer_branding_env | dirname }}"
+    compass_branding_text: "{{ lookup('ansible.builtin.file', compass_branding_env) }}"
+    compass_branding_dir: "{{ compass_branding_env | dirname }}"
+
+- name: Render the stylesheet of the sign-in from the branding file
+  ansible.builtin.command: "{{ role_path }}/../../../customer/setup.sh render {{ compass_customer_repo }} {{ compass_environment }} css {{ compass_install_dir }}/config"
+  register: compass_branding_css
+  delegate_to: localhost
+  become: false
+  changed_when: false
 
 - name: Create the folder of the look
   ansible.builtin.file:
@@ -11,23 +18,25 @@
     state: directory
     mode: "0755"
 
-- name: Copy stylesheet, logo and favicon
+- name: Write the stylesheet of the sign-in
   ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "{{ compass_install_dir }}/config/branding/{{ item.dest }}"
+    content: "{{ compass_branding_css.stdout }}\n"
+    dest: "{{ compass_install_dir }}/config/branding/branding.css"
     mode: "0644"
-  register: compass_branding_copied
-  loop: "{{ compass_branding_files }}"
-  vars:
-    compass_branding_logo: "{{ compass_branding_text | regex_findall('(?m)^BRAND_LOGO=(.+)$') | first | default('') | basename }}"
-    compass_branding_favicon: "{{ compass_branding_text | regex_findall('(?m)^BRAND_FAVICON=(.+)$') | first | default('') | basename }}"
-    compass_branding_files: >-
-      {{ [{'src': compass_customer_branding_env | regex_replace('[.]env$', '.css'), 'dest': 'branding.css'}]
-         + ([{'src': compass_branding_dir + '/' + compass_branding_logo, 'dest': compass_branding_logo}] if compass_branding_logo else [])
-         + ([{'src': compass_branding_dir + '/' + compass_branding_favicon, 'dest': compass_branding_favicon}] if compass_branding_favicon else []) }}
+  register: compass_branding_stylesheet
+
+- name: Copy logo, sign-in logo and favicon
+  ansible.builtin.copy:
+    src: "{{ compass_branding_dir }}/{{ item }}"
+    dest: "{{ compass_install_dir }}/config/branding/{{ item | basename }}"
+    mode: "0644"
+  loop: >-
+    {{ [compass_branding_text | regex_findall('(?m)^BRAND_LOGO=(.+)$') | first | default(''),
+        compass_branding_text | regex_findall('(?m)^BRAND_LOGIN_LOGO=(.+)$') | first | default(''),
+        compass_branding_text | regex_findall('(?m)^BRAND_FAVICON=(.+)$') | first | default('')] | select | unique | list }}
 
 - name: Write the branding file of the server (paths relative to it)
   ansible.builtin.copy:
     dest: "{{ compass_install_dir }}/config/branding/branding.env"
     mode: "0644"
-    content: "{{ compass_branding_text | regex_replace('(?m)^(BRAND_(?:LOGO|FAVICON))=.*/([^/]+)$', '\\1=\\2') }}"
+    content: "{{ compass_branding_text | regex_replace('(?m)^(BRAND_(?:LOGO|LOGIN_LOGO|FAVICON))=(?:.*/)?([^/\\n]+)$', '\\1=\\2') }}"

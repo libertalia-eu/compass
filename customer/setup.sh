@@ -13,25 +13,32 @@
 #                     [--ci]
 #                                                create the customer repository in <directory> from customer/template: the
 #                                                product files as the submodule compass/ at <tag> (default: the tag of this
-#                                                checkout; when <directory> holds this checkout as compass/,
-#                                                init adopts it as the submodule; other files stay
-#                                                untouched, a path that init writes is refused), customer.env (modules, apps and settings, no secret),
-#                                                customer-image.json (own apps; <registry> is where its image goes; only
-#                                                own apps need it, and it can be set there later), with
-#                                                --ci the CI workflow of the customer image and the Compose file of its slot test
-#                                                (needs the private slot tooling compass-ci-slots), and per environment environments/<environment>/inventory.yml and
+#                                                checkout; when <directory> holds this checkout as compass/, init adopts it as
+#                                                the submodule; other files stay untouched, a path that init writes is refused),
+#                                                customer.env (modules, apps and settings, the only file shared by the
+#                                                environments, no secret), customer-image.json (own apps; <registry> is where
+#                                                their image goes, it can be set there later), with --ci the CI workflow of the
+#                                                customer image and the Compose file of its slot test (needs the private slot
+#                                                tooling compass-ci-slots), and per environment the folder
+#                                                environments/<environment>/ with inventory.yml, mail.env (mailboxes without
+#                                                passwords), branding.env (the look, logos next to it), all edited in place, and
 #                                                group_vars/all/vault.yml with its generated secrets, encrypted with the vault ID
 #                                                <environment>. A --vault-id names where the password of one environment comes
 #                                                from (a file outside git or a password manager script, as ansible-vault takes it);
-#                                                without one, ansible-vault asks. The mailboxes of --mail go to production only.
-#                                                With --from <env-file> (an env file of the form below),
+#                                                without one, ansible-vault asks. --branding and --mail import existing files:
+#                                                the look goes to every environment, the mailboxes to production, their passwords
+#                                                into its vault. With --from <env-file> (an env file of the form below),
 #                                                production keeps the secrets of that file and of its realm instead of new ones,
 #                                                and its settings become customer.env; give the --mail and --branding files of
 #                                                that customer again.
+#   customer/setup.sh secret set <directory> <environment> <KEY> [--vault-id <environment>@<source>]
+#                                                set one secret in the vault of the environment, for example SUPPORT_PASSWORD,
+#                                                COMPASS_BACKUP_S3_KEY or compass_registry_token; the value is read without echo
+#                                                (or from stdin), never from the command line
 #   customer/setup.sh secrets <directory> <environment> [--vault-id <environment>@<source>] [--mail <file>]
 #                                                generate new secrets for this one environment and write its vault file again
-#                                                (rotation, see docs/operator.md); an environment with mailboxes needs --mail
-#                                                with their passwords
+#                                                (rotation, see docs/operator.md); set the mailbox passwords and other added
+#                                                secrets again with secret set, or give the mailboxes with --mail
 #   customer/setup.sh update <directory> [--modules "<module> ..."] [--rag] [--apps "<app> ..."] [--mail <file>] [--branding <file>]
 #                     [--vault-id <environment>@<source>]...
 #                                                change a customer repository after init: each option has the
@@ -39,12 +46,17 @@
 #                                                names stays. Every secret stays: the vault of an environment with a --vault-id
 #                                                gets the generated secrets it lacks, and the vault of production the mailbox
 #                                                passwords of --mail (it asks for its password without --vault-id). A bad option
-#                                                changes nothing.
-#   customer/setup.sh render <directory> <environment> env|realm <config-dir>
-#                                                print the env file or the realm of the environment from customer.env and the
-#                                                secrets in the variables of their names (COMPASS_SECRET_KEYS lists them); the
-#                                                Ansible role calls it with the decrypted vault, <config-dir> is the folder of the
-#                                                files on the server
+#                                                changes nothing. Mailboxes and look are also edited in place, without update.
+#   customer/setup.sh migrate <directory>
+#                                                move a customer repository of release v0.1.44 or earlier to the look per
+#                                                environment: branding/ goes to environments/<environment>/branding.env, every
+#                                                environment gets a mail.env, the vaults stay as they are
+#   customer/setup.sh render <directory> <environment> env|realm|css <config-dir>
+#                                                print the env file, the realm or the stylesheet of the sign-in of the environment
+#                                                from customer.env, the files of the environment and the secrets in the
+#                                                variables of their names (COMPASS_SECRET_KEYS lists them); the Ansible role
+#                                                calls it with the decrypted vault, <config-dir> is the folder of the files on
+#                                                the server
 #   customer/setup.sh <name> [<directory>] [--branding <file>] [--mail <file>] [--rag] [--apps "<app> ..."] [--modules "<module> ..."]
 #                                                write <directory>/compass-<name>.env and <directory>/realm-libertalia.json;
 #                                                with --modules only these modules besides the base, from
@@ -63,8 +75,11 @@
 #                                            that cannot run; <env-file> may be /dev/stdin
 #   customer/setup.sh --check <directory> [--vault-id <environment>@<source>]...
 #                                            fail when the customer repository holds a secret that is not encrypted with Ansible
-#                                            Vault and the vault ID of its environment, or a development value; with a
-#                                            --vault-id also when the vault of that environment holds one
+#                                            Vault and the vault ID of its environment, a development value, a mail.env or
+#                                            branding.env that cannot work (a mail server without host, port or security, a
+#                                            bad color, a missing logo file), or the layout before migrate; with a --vault-id
+#                                            also when the vault of that environment holds a development value or lacks the
+#                                            password of a mailbox with an address
 #
 # The generated files of the env-file form stay outside the repository by default: no secret of a customer belongs in git.
 # Start the customer system in this folder with (COMPOSE_FILE in the env file picks the Compose files):
@@ -231,12 +246,24 @@ refuse_plain_secrets() {
   done <"$file"
 }
 
-# shared_read <directory>: read the shared configuration of a customer repository (customer.env, customer-image.json, the
-# branding) into name, module_list, apps, shared_lines and the branding values. customer.env holds the modules (COMPOSE_FILE),
-# the product apps (COMPASS_APPS, without quotes, as the slot test reads them, REQ-121) and other settings, and no secret.
+# old_layout_check <directory>: refuse the layout before issue #46 (one branding/ for all environments, turned on in the
+# inventories): migrate moves it into the environments and keeps every secret.
+old_layout_check() {
+  local dir="$1" environment
+  [ ! -d "$dir/branding" ] || die "$dir/branding/ is the layout before the look per environment: run compass/customer/setup.sh migrate $dir"
+  for environment in $environments; do
+    ! grep -qs compass_customer_branding_env "$dir/environments/$environment/inventory.yml" ||
+      die "$dir/environments/$environment/inventory.yml names compass_customer_branding_env, the layout before the look per environment: run compass/customer/setup.sh migrate $dir"
+  done
+}
+
+# shared_read <directory>: read the shared configuration of a customer repository (customer.env, customer-image.json) into name,
+# module_list, apps and shared_lines. customer.env holds the modules (COMPOSE_FILE), the product apps (COMPASS_APPS, without
+# quotes, as the slot test reads them, REQ-121) and other settings, and no secret.
 shared_read() {
-  local dir="$1" file="$1/customer.env" line key value modules branding_env
+  local dir="$1" file="$1/customer.env" line key value modules
   [ -f "$file" ] || die "$dir is no customer repository: customer.env is missing (customer/setup.sh init creates one)"
+  old_layout_check "$dir"
   [ -f "$dir/customer-image.json" ] || die "$dir: customer-image.json is missing"
   name="$(jq -r '.customer // ""' "$dir/customer-image.json")"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$dir/customer-image.json: customer is a label of [a-z0-9-]: $name"
@@ -263,12 +290,6 @@ shared_read() {
   # shellcheck disable=SC2086 # one word per app
   apps_check $apps
   erpnext_check "$file" "$apps" "$(sed -n 's/^COMPASS_CHART_OF_ACCOUNTS=//p' <<<"$shared_lines" | tr -d "'\"")"
-  branding_env="$dir/branding/branding-$name.env"
-  branding_file=""
-  if [ -f "$branding_env" ]; then
-    branding_file="$branding_env"
-    branding_read "$branding_env"
-  fi
 }
 
 # The mailboxes (REQ-066): one row per mailbox, "prefix|name of the Email Account|DocType that incoming mail creates". An empty
@@ -315,10 +336,11 @@ server_json() {
 
 # mail_read <file>: load the mail file (REQ-056, REQ-066) and set mailboxes_json (the list of configured mailboxes with their
 # effective servers) and refuse what cannot work on a customer system. A mailbox is configured when it has an address; none is fine.
-# A password missing in the file comes from vault_<PREFIX>_PASSWORD (the vault of the environment, REQ-112).
+# A password missing in the file comes from vault_<PREFIX>_PASSWORD (the vault of the environment, REQ-112); with <passwords> 0 a
+# missing password is no error (--check without the vault).
 mailboxes_json="[]"
 mail_read() {
-  local file="$1" key row prefix name append_to address login password smtp imap entry
+  local file="$1" passwords="${2:-1}" key row prefix name append_to address login password smtp imap entry
   [ -f "$file" ] || die "no such file: $file"
   for key in $(mailbox_keys); do unset "$key"; done
   # shellcheck disable=SC2046 # one word per key
@@ -332,7 +354,8 @@ mail_read() {
     [ -n "$address" ] || continue
     key="${prefix}_PASSWORD"; password="${!key:-}"
     key="vault_${prefix}_PASSWORD"; password="${password:-${!key:-}}"
-    [ -n "$password" ] || die "$file: ${prefix}_PASSWORD is missing"
+    [ -n "$password" ] || [ "$passwords" = 0 ] ||
+      die "$file: ${prefix}_ADDRESS is set but ${prefix}_PASSWORD is missing (a customer repository keeps it in the vault: compass/customer/setup.sh secret set <directory> <environment> ${prefix}_PASSWORD)"
     key="${prefix}_LOGIN"; login="${!key:-}"
     # Compose reads "$" and Keycloak reads "${" in values, and the list is passed as one single-quoted value.
     for entry in "$address" "$login" "$password"; do
@@ -370,6 +393,22 @@ COMPASS_NOREPLY_PASSWORD=\(.password)
 COMPASS_NOREPLY_SMTP_HOST=\(.smtp.host)
 COMPASS_NOREPLY_SMTP_PORT=\(.smtp.port)
 COMPASS_NOREPLY_SMTP_SECURITY=\(.smtp.security)"' <<<"$noreply")"
+}
+
+# branding_active <file>: does the branding.env of an environment set a value? Without one the default look applies.
+branding_active() { [ -f "$1" ] && grep -qE '^BRAND_[A-Z_]+=.' "$1"; }
+
+# environment_read <directory> <environment> [<passwords>]: read the look (branding_file and the branding values) and the
+# mailboxes (mailboxes_json) of one environment of a customer repository; <passwords> as for mail_read.
+environment_read() {
+  local folder="$1/environments/$2"
+  branding_file=""
+  if branding_active "$folder/branding.env"; then
+    branding_file="$folder/branding.env"
+    branding_read "$branding_file"
+  fi
+  mailboxes_json="[]"
+  [ ! -f "$folder/mail.env" ] || mail_read "$folder/mail.env" "${3:-1}"
 }
 
 has_module() { [[ " ${module_list[*]+"${module_list[*]}"} " == *" $1 "* ]]; }
@@ -449,20 +488,30 @@ render_realm() {
   printf '%s\n' "$realm"
 }
 
-# write_branding <directory> <name> <relative>: the look of the customer (REQ-036): the stylesheet of the sign-in, copies of logo
-# and favicon, and a branding file for branding/apply.sh (Nextcloud takes logo and favicon after the start). With <relative> 1
-# the branding file names the copies without a folder, so the customer repository can move (REQ-112); else with absolute paths.
+# write_branding <directory> <name>: the look of the customer of the env-file form (REQ-036): the stylesheet of the sign-in,
+# copies of logo and favicon, and a branding file for branding/apply.sh (Nextcloud takes logo and favicon after the start).
 write_branding() {
-  local dir="$1" customer="$2" relative="$3" logo_copy="" favicon_copy="" folder
-  folder="$dir/"
-  [ "$relative" = 0 ] || folder=""
+  local dir="$1" customer="$2" logo_copy="" favicon_copy=""
   css_file="$dir/branding-$customer.css"
   branding_render_css >"$css_file"
-  [ -z "$branding_logo" ] || { logo_copy="brand-logo.${branding_logo##*.}"; cp "$branding_logo" "$dir/$logo_copy"; logo_copy="$folder$logo_copy"; }
-  [ -z "$branding_favicon" ] || { favicon_copy="brand-favicon.${branding_favicon##*.}"; cp "$branding_favicon" "$dir/$favicon_copy"; favicon_copy="$folder$favicon_copy"; }
+  [ -z "$branding_logo" ] || { logo_copy="$dir/brand-logo.${branding_logo##*.}"; cp "$branding_logo" "$logo_copy"; }
+  [ -z "$branding_favicon" ] || { favicon_copy="$dir/brand-favicon.${branding_favicon##*.}"; cp "$branding_favicon" "$favicon_copy"; }
   branding_env="$dir/branding-$customer.env"
   printf '%s\n' "BRAND_NAME=$BRAND_NAME" "BRAND_PRIMARY=$BRAND_PRIMARY" "BRAND_PRIMARY_TEXT=$BRAND_PRIMARY_TEXT" \
     "BRAND_BACKGROUND=$BRAND_BACKGROUND" "BRAND_LOGO=$logo_copy" "BRAND_FAVICON=$favicon_copy" >"$branding_env"
+}
+
+# import_branding <directory> <environment>: write environments/<environment>/branding.env from the --branding file that
+# branding_read read, with copies of its images next to it (logo, login-logo, favicon), so it is edited there from now on.
+import_branding() {
+  local folder="$1/environments/$2" line key BRAND_LOGO="" BRAND_LOGIN_LOGO="$BRAND_LOGIN_LOGO" BRAND_FAVICON=""
+  [ -z "$branding_logo" ] || { BRAND_LOGO="logo.${branding_logo##*.}"; cp "$branding_logo" "$folder/$BRAND_LOGO"; }
+  # branding_read gives the login logo the logo when it is unset: copy it only when the file names one of its own.
+  [ -z "$BRAND_LOGIN_LOGO" ] || { BRAND_LOGIN_LOGO="login-logo.${branding_login_logo##*.}"; cp "$branding_login_logo" "$folder/$BRAND_LOGIN_LOGO"; }
+  [ -z "$branding_favicon" ] || { BRAND_FAVICON="favicon.${branding_favicon##*.}"; cp "$branding_favicon" "$folder/$BRAND_FAVICON"; }
+  while IFS= read -r line; do
+    case "$line" in BRAND_*=*) key="${line%%=*}"; echo "$key=${!key}" ;; *) echo "$line" ;; esac
+  done < <(fill_template branding.env "$2") >"$folder/branding.env"
 }
 
 refuse_inside_product() { # refuse_inside_product <directory>: a secret of a customer never goes into the product (REQ-026)
@@ -590,24 +639,31 @@ ci_slots() {
 
 # check_repository <directory>: refuse a secret that is not encrypted with Ansible Vault and the vault ID of its environment, and
 # any development value (REQ-026, REQ-112). With a --vault-id the vault of that environment is decrypted into memory and checked.
+# The look and the mailboxes of each environment are checked as setup.sh render reads them (issue #46); with a --vault-id a
+# mailbox also needs its password in the vault of the environment.
 check_repository() {
-  local dir="$1" environment file id key value
+  local dir="$1" environment file key value passwords
   shared_read "$dir"
-  for file in "$dir"/branding/*.env; do [ ! -f "$file" ] || refuse_plain_secrets "$file"; done
   for environment in $environments; do
     file="$(vault_file "$dir" "$environment")"
     [ -f "$file" ] || die "$file is missing: customer/setup.sh secrets $dir $environment writes it"
     [ "$(head -n 1 "$file")" = "\$ANSIBLE_VAULT;1.2;AES256;$environment" ] ||
       die "$file is not encrypted with Ansible Vault and the vault ID $environment (REQ-112)"
     while IFS= read -r file; do
-      [ "$file" = "$(vault_file "$dir" "$environment")" ] || refuse_plain_secrets "$file"
+      case "$file" in "$(vault_file "$dir" "$environment")" | *.png) ;; *) refuse_plain_secrets "$file" ;; esac
     done < <(find "$dir/environments/$environment" -type f)
   done
-  for id in ${vault_ids[@]+"${vault_ids[@]}"}; do
-    environment="${id%%@*}"
-    while IFS='=' read -r key value; do
-      ! is_dev_value "$value" || die "$(vault_file "$dir" "$environment"): $key has a development value, a customer system refuses it (REQ-026)"
-    done < <(vault_secrets "$dir" "$environment")
+  for environment in $environments; do
+    for key in $(mailbox_password_keys); do unset "vault_$key"; done
+    passwords=0
+    if [[ "$(vault_source "$environment")" != *@prompt ]]; then
+      passwords=1
+      while IFS='=' read -r key value; do
+        ! is_dev_value "$value" || die "$(vault_file "$dir" "$environment"): $key has a development value, a customer system refuses it (REQ-026)"
+        ! is_mailbox_password_key "$key" || printf -v "vault_$key" '%s' "$value"
+      done < <(vault_secrets "$dir" "$environment")
+    fi
+    environment_read "$dir" "$environment" "$passwords"
   done
 }
 
@@ -636,7 +692,7 @@ while [ "$#" -gt 0 ]; do
 done
 set -- ${positional[@]+"${positional[@]}"}
 command="env-file"
-case "${1:-}" in init | secrets | render | update | --check) command="$1"; shift ;; esac
+case "${1:-}" in init | secrets | secret | migrate | render | update | --check) command="$1"; shift ;; esac
 for id in ${vault_ids[@]+"${vault_ids[@]}"}; do environment_check "${id%%@*}"; done
 
 if [ "$command" = --check ]; then
@@ -659,6 +715,12 @@ if [ "$command" = render ]; then
   dir="${1:?$usage}" environment="${2:?$usage}" part="${3:?$usage}" config_dir="${4:?$usage}"
   environment_check "$environment"
   shared_read "$dir"
+  if [ "$part" = css ]; then # the look needs no secret
+    environment_read "$dir" "$environment" 0
+    [ -n "$branding_file" ] || die "environments/$environment/branding.env sets no value: $environment has the default look"
+    branding_render_css
+    exit 0
+  fi
   # The secrets come from the environment of the process: the vault that Ansible decrypted (REQ-112).
   key_list='^[A-Z0-9_ ]+$'
   [[ "${COMPASS_SECRET_KEYS:-}" =~ $key_list ]] || die "COMPASS_SECRET_KEYS names no secrets: run the playbook with the vault of $environment"
@@ -671,14 +733,14 @@ if [ "$command" = render ]; then
     fi
   done
   require_secrets
-  [ ! -f "$dir/environments/$environment/mail.env" ] || mail_read "$dir/environments/$environment/mail.env"
+  environment_read "$dir" "$environment"
   mail_lines_and_json
   env_header="# Configuration of the customer system \"$name\", environment $environment (REQ-026, REQ-112), written by Ansible from
 # customer.env and the vault of the customer repository: change it there, not here."
   case "$part" in
     env) render_env "$config_dir/realm-libertalia.json" "$config_dir/branding/branding.css" ;;
     realm) render_realm ;;
-    *) die "render prints env or realm, not $part" ;;
+    *) die "render prints env, realm or css, not $part" ;;
   esac
   exit 0
 fi
@@ -692,13 +754,118 @@ if [ "$command" = secrets ]; then
   if [ -n "$mail_file" ]; then
     mail_read "$mail_file"
     mail_split "$mail_file" "$dir/environments/$environment"
-  elif [ -f "$dir/environments/$environment/mail.env" ]; then
-    die "$environment has mailboxes: give their passwords with --mail <file>, or remove environments/$environment/mail.env"
+  else
+    environment_read "$dir" "$environment" 0
   fi
   extra_secret_keys=""
   generate_secrets
   write_vault "$dir" "$environment"
   echo "The secrets of $environment are new: a running system keeps its old ones until they change in it (docs/operator.md)."
+  [ -n "$mail_file" ] || jq -r --arg dir "$dir" --arg environment "$environment" \
+    '.[] | "next:    compass/customer/setup.sh secret set \($dir) \($environment) \(.prefix)_PASSWORD"' <<<"$mailboxes_json"
+  exit 0
+fi
+
+if [ "$command" = secret ]; then
+  usage="usage: customer/setup.sh secret set <directory> <environment> <KEY> [--vault-id <environment>@<source>]"
+  [ "${1:-}" = set ] || die "$usage"
+  dir="${2:?$usage}" environment="${3:?$usage}" key="${4:?$usage}"
+  environment_check "$environment"
+  command -v ansible-vault >/dev/null || die "ansible-vault is missing (it comes with Ansible)"
+  shared_read "$dir"
+  [ "$key" = compass_registry_token ] || { [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] && is_secret_key "$key"; } ||
+    die "$key is no secret: compass_registry_token, or a key in capitals that ends with PASSWORD, SECRET, TOKEN, _KEY or _KEY_ID"
+  # The value comes from the terminal without echo, or from stdin; never from the command line, which the shell history keeps.
+  value=""
+  if [ -t 0 ]; then
+    read -rsp "$key of $environment (no echo): " value || true
+    echo >&2
+  else
+    IFS= read -r value || true
+  fi
+  [ -n "$value" ] || die "$key: the value is empty"
+  [[ "$value" != *[\$\"\'\\]* ]] || die "$key: the value holds a character that compose or the realm would change: \$ \" ' \\"
+  file="$(vault_file "$dir" "$environment")"
+  plain="$(ansible-vault view --vault-id "$(vault_source "$environment")" "$file" 2>/dev/null)" ||
+    die "$file: the vault password of $environment does not decrypt it"
+  grep -qx 'compass_secrets:' <<<"$plain" || die "$file has no compass_secrets"
+  # The secrets of the services are in compass_secrets; the token of the registry stands outside it, as the role reads it.
+  new=""
+  while IFS= read -r line; do
+    case "$line" in "  $key:"* | "$key:"*) continue ;; esac
+    new="$new$line"$'\n'
+    [ "$line" != "compass_secrets:" ] || [ "$key" = compass_registry_token ] || new="$new  $key: '$value'"$'\n'
+  done <<<"$plain"
+  [ "$key" != compass_registry_token ] || new="$new$key: '$value'"$'\n'
+  umask 077
+  staged="$(mktemp -d)"
+  trap 'rm -rf "$staged"' EXIT
+  printf '%s' "$new" | ansible-vault encrypt --vault-id "$(vault_source "$environment")" --encrypt-vault-id "$environment" \
+    --output "$staged/vault.yml" 2>/dev/null || die "ansible-vault could not encrypt $file"
+  mv "$staged/vault.yml" "$file"
+  echo "written: $file ($key)"
+  exit 0
+fi
+
+if [ "$command" = migrate ]; then
+  usage="usage: customer/setup.sh migrate <directory>"
+  dir="${1:?$usage}"
+  [ -f "$dir/customer.env" ] && [ -f "$dir/customer-image.json" ] || die "$dir is no customer repository: customer.env or customer-image.json is missing"
+  name="$(jq -r '.customer // ""' "$dir/customer-image.json")"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "$dir/customer-image.json: customer is a label of [a-z0-9-]: $name"
+  # Every check before the first write. branding/ held only what init and update wrote; another file there stops the migration.
+  old="$dir/branding/branding-$name.env"
+  if [ -d "$dir/branding" ]; then
+    others="$(find "$dir/branding" -type f ! -name "branding-$name.env" ! -name "branding-$name.css" ! -name 'brand-logo.*' ! -name 'brand-favicon.*')"
+    [ -z "$others" ] || die "$dir/branding holds files that init did not write; move them out first: $(tr '\n' ' ' <<<"$others")"
+  fi
+  [ ! -f "$old" ] || branding_read "$old"
+  for environment in $environments; do
+    [ -f "$dir/environments/$environment/inventory.yml" ] || die "$dir/environments/$environment/inventory.yml is missing"
+    ! grep -qE '^[[:space:]]*compass_customer_branding_env:' "$dir/environments/$environment/inventory.yml" || [ -f "$old" ] ||
+      die "$dir/environments/$environment/inventory.yml turns on the look, but $old is missing"
+  done
+  # The vaults stay as they are: every secret, the mailbox passwords included, keeps its place.
+  changed=0
+  for environment in $environments; do
+    folder="$dir/environments/$environment"
+    if [ ! -f "$folder/branding.env" ]; then
+      if [ -f "$old" ] && grep -qE '^[[:space:]]*compass_customer_branding_env:' "$folder/inventory.yml"; then
+        import_branding "$dir" "$environment"
+      else
+        fill_template branding.env "$environment" >"$folder/branding.env"
+      fi
+      echo "written: $folder/branding.env"
+      changed=1
+    fi
+    if [ ! -f "$folder/mail.env" ]; then
+      fill_template mail.env "$environment" >"$folder/mail.env"
+      echo "written: $folder/mail.env"
+      changed=1
+    fi
+    if grep -q compass_customer_branding_env "$folder/inventory.yml"; then
+      sed -i.orig -e '/compass_customer_branding_env/d' -e '/^ *# The look of the customer, from customer\/setup.sh init --branding:$/d' "$folder/inventory.yml"
+      rm "$folder/inventory.yml.orig"
+      echo "written: $folder/inventory.yml (without compass_customer_branding_env)"
+      changed=1
+    fi
+  done
+  if [ -d "$dir/branding" ]; then
+    rm -r "$dir/branding"
+    echo "removed: $dir/branding (the look is in environments/<environment>/branding.env now)"
+    changed=1
+  fi
+  # The lines of the template .gitignore that the repository lacks, for example the vault password files *.pass.
+  while IFS= read -r line; do
+    case "$line" in "" | "#"*) continue ;; esac
+    ! grep -qxF -- "$line" "$dir/.gitignore" 2>/dev/null || continue
+    echo "$line" >>"$dir/.gitignore"
+    echo "written: $dir/.gitignore ($line)"
+    changed=1
+  done <"$root/customer/template/.gitignore"
+  [ "$changed" = 1 ] || echo "nothing to migrate: $dir has the layout per environment"
+  check_repository "$dir"
+  echo "next:    review with git status, compare README.md with compass/customer/template/README.md, and commit"
   exit 0
 fi
 
@@ -791,14 +958,10 @@ if [ "$command" = update ]; then
     echo "written: $dir/customer.env (COMPASS_APPS=$apps)"
   fi
   if [ -n "$given_branding" ]; then
-    rm -f "$dir/branding/"brand-* "$dir/branding/branding-$name".*
-    mkdir -p "$dir/branding"
-    write_branding "$dir/branding" "$name" 1
     for environment in $environments; do
-      sed -i.orig 's/^    # compass_customer_branding_env:/    compass_customer_branding_env:/' "$dir/environments/$environment/inventory.yml"
-      rm "$dir/environments/$environment/inventory.yml.orig"
+      import_branding "$dir" "$environment"
+      echo "written: $dir/environments/$environment/branding.env"
     done
-    echo "written: $dir/branding"
   fi
   check_repository "$dir"
   echo "next:"
@@ -851,7 +1014,7 @@ if [ "$command" = init ]; then
     [ -z "$(git -C "$root" status --porcelain)" ] || die "this checkout has changes: the customer repository pins the release as it is"
   fi
   # Like git init, init refuses only the paths it writes itself (issue #50); every other file stays untouched and untracked.
-  written="customer.env customer-image.json environments branding .gitignore .gitmodules README.md .git"
+  written="customer.env customer-image.json environments .gitignore .gitmodules README.md .git"
   [ "$in_place" = 1 ] || written="$written compass"
   [ "$ci" = 0 ] || written="$written ci-slots.version .forgejo/workflows/customer-image.yml dev/coolify-ci/docker-compose.yaml"
   conflicts=""
@@ -889,20 +1052,22 @@ if [ "$command" = init ]; then
     fi
   } >"$dir/customer.env"
   jq -n --arg customer "$name" --arg registry "$registry" '{customer: $customer, registry: $registry, apps: []}' >"$dir/customer-image.json"
-  if [ -n "$branding_file" ]; then
-    mkdir -p "$dir/branding"
-    write_branding "$dir/branding" "$name" 1
-  fi
-  # The environments: an inventory each, the mailboxes in production only, and the secrets of each in its own vault.
+  # The environments (issue #46): an inventory, the mailboxes and the look each, edited in place, and the secrets of each in its
+  # own vault. --branding goes to every environment, the mailboxes of --mail to production; the others get the template.
   for environment in $environments; do
     mkdir -p "$dir/environments/$environment"
     fill_template inventory.yml "$environment" >"$dir/environments/$environment/inventory.yml"
     if [ -n "$branding_file" ]; then
-      sed -i.orig 's/^    # compass_customer_branding_env:/    compass_customer_branding_env:/' "$dir/environments/$environment/inventory.yml"
-      rm "$dir/environments/$environment/inventory.yml.orig"
+      import_branding "$dir" "$environment"
+    else
+      fill_template branding.env "$environment" >"$dir/environments/$environment/branding.env"
     fi
     for key in $(mailbox_password_keys); do unset "vault_$key"; done
-    if [ "$environment" = production ] && [ -n "$mail_file" ]; then mail_split "$mail_file" "$dir/environments/$environment"; fi
+    if [ "$environment" = production ] && [ -n "$mail_file" ]; then
+      mail_split "$mail_file" "$dir/environments/$environment"
+    else
+      fill_template mail.env "$environment" >"$dir/environments/$environment/mail.env"
+    fi
     extra_secret_keys=""
     if [ "$environment" = production ] && [ -n "$from" ]; then old_secrets "$from"; else generate_secrets; fi
     write_vault "$dir" "$environment"
@@ -924,7 +1089,7 @@ if [ "$command" = init ]; then
   fi
   echo "written: the customer repository $name in $dir"
   echo "check:   customer/setup.sh --check $dir"
-  echo "next:    fill in environments/*/inventory.yml and commit (compass/docs/operator.md)"
+  echo "next:    fill in environments/<environment>/inventory.yml, mail.env and branding.env, and commit (compass/docs/operator.md)"
   exit 0
 fi
 
@@ -944,7 +1109,7 @@ COMPASS_BACKUP_KEEP=7
 mail_lines_and_json
 render_realm >"$realm_file"
 css_file="" branding_env=""
-[ -z "$branding_file" ] || write_branding "$dir" "$name" 0
+[ -z "$branding_file" ] || write_branding "$dir" "$name"
 env_header="# Configuration of the customer system \"$name\" (REQ-026), generated on $(date -u +%Y-%m-%d).
 # Start and update: docker compose --env-file $env_file up -d --wait
 # Check: customer/setup.sh --check $env_file"

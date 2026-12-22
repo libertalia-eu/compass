@@ -86,7 +86,7 @@
 
 - name: Copy the look of the customer (REQ-036)
   ansible.builtin.include_tasks: branding.yml
-  when: compass_customer_branding_env is defined
+  when: compass_branding | bool
 
 - name: Write the settings of this release and server
   ansible.builtin.copy:
@@ -100,7 +100,7 @@
       COMPASS_TRAEFIK_DYNAMIC={{ compass_install_dir }}/traefik
       KEYCLOAK_REALM_FILE={{ compass_install_dir }}/config/realm-libertalia.json
       COMPOSE_FILE={{ compass_compose_files | join(':') }}
-      {{ ('BRANDING_CSS=' + compass_install_dir + '/config/branding/branding.css') if compass_customer_branding_env is defined else '' }}
+      {{ ('BRANDING_CSS=' + compass_install_dir + '/config/branding/branding.css') if compass_branding | bool else '' }}
 
 - name: Copy the routes of the release
   ansible.builtin.copy:
@@ -150,7 +150,7 @@
     COMPOSE_ENV_FILES: "{{ compass_install_dir }}/config/customer.env,{{ compass_install_dir }}/config/release.env"
   changed_when: true
   when:
-    - compass_customer_branding_env is defined
+    - compass_branding | bool
     - "'compose.nextcloud.yaml' in compass_compose_files"
 
 # Keycloak mounts the stylesheet as one file and the copy replaces it by a rename, so a running container keeps the old one.
@@ -163,5 +163,5 @@
     COMPOSE_FILE: "{{ compass_compose_files | join(':') }}"
     COMPOSE_ENV_FILES: "{{ compass_install_dir }}/config/customer.env,{{ compass_install_dir }}/config/release.env"
   when:
-    - compass_customer_branding_env is defined
-    - compass_branding_copied.results[0] is changed
+    - compass_branding | bool
+    - compass_branding_stylesheet is changed

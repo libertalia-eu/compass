@@ -78,8 +78,8 @@ all commands and options.
 | `--modules "<module> ..."` | The modules besides the base. Default: `nextcloud eurooffice backup`. `--modules ""` is the base alone. |
 | `--rag` | Adds the module `compass-rag` |
 | `--apps "<app> ..."` | The product apps. Default: all apps except ERPNext and its apps. |
-| `--branding <file>` | The look of the customer, from `branding/branding.env.example` |
-| `--mail <file>` | The mailboxes of the customer, from `customer/mail.env.example`. They go to `production` only. |
+| `--branding <file>` | Optional import of an existing look (see [Branding](#branding)). Without it, you fill in `branding.env` later. |
+| `--mail <file>` | Optional import of an existing mail file with passwords into `production` (see [Mailboxes](#mailboxes)). Without it, you fill in `mail.env` later. |
 | `--from <env file>` | Moves a customer that has an env file of `setup.sh <name>` into a customer repository and keeps its secrets |
 | `--ci` | Also writes the CI workflow (see [CI](#ci-optional)) |
 
@@ -90,10 +90,16 @@ all commands and options.
 | `compass/` | The submodule `compass` at the release tag |
 | `customer.env` | Modules (`COMPOSE_FILE`), product apps (`COMPASS_APPS`) and other settings, the same for every environment. No secret. |
 | `customer-image.json` | The own apps of the customer and the registry of their image |
-| `branding/` | The look, with `--branding` |
 | `environments/<environment>/inventory.yml` | Server and settings of `local` and `production`. No secret. |
-| `environments/<environment>/group_vars/all/vault.yml` | The generated secrets of the environment, encrypted with the vault ID `<environment>` |
-| `environments/production/mail.env` | The mailboxes without their passwords, with `--mail` |
+| `environments/<environment>/mail.env` | The mailboxes of the environment, without their passwords. At first without a mailbox. |
+| `environments/<environment>/branding.env` | The look of the environment; its logos lie next to it. At first without a value: the default look. |
+| `environments/<environment>/group_vars/all/vault.yml` | All secrets of the environment, encrypted with the vault ID `<environment>`: the generated ones, mailbox passwords, S3 keys, registry token |
+| `.gitignore`, `README.md`, `.gitmodules` | Git files of the customer repository |
+
+One rule: everything of an environment lives in its folder `environments/<environment>/`, and `customer.env` is the only file
+that the environments share. You edit the files in place. Secrets go only into the vault, with
+`compass/customer/setup.sh secret set . <environment> <KEY>`; it asks for the value without showing it. Outside the
+repository are only the vault password files.
 
 Each environment gets its own generated secrets, for all modules, also for modules that you did not choose. So you can add a
 module later without new secrets (see [Change a customer system](#change-a-customer-system)).
@@ -152,7 +158,7 @@ The company is created once. A later change of these values does not change it: 
 With CRM installed, a deal in the status Won creates an ERPNext customer. The group CRM Admin can switch this off in the ERPNext
 settings of CRM. CRM gets the currency of `COMPASS_CURRENCY` when it has none.
 
-## 3. Fill in the inventories
+## 3. Fill in the environments
 
 Edit `environments/<environment>/inventory.yml` of each environment:
 
@@ -163,8 +169,10 @@ Edit `environments/<environment>/inventory.yml` of each environment:
 | `compass_host_suffix` | The host suffix, for example `.acme.example` |
 | `compass_acme_email` | The email address for Let's Encrypt |
 | `compass_auto_reboot`, `compass_auto_reboot_hour` | Optional: restart at night when an update needs it (default: no restart) |
-| `compass_customer_branding_env` | Set by `init --branding` or `update --branding` |
 | `compass_registry_user` | Only for an image with own apps: the user of its registry |
+
+Mailboxes and the look are optional. Fill them in now or later, in `mail.env` and `branding.env` of the environment (see
+[Mailboxes](#mailboxes) and [Branding](#branding)). As `init` wrote them, the environment has no mailbox and the default look.
 
 ## 4. Check the repository
 
@@ -174,8 +182,9 @@ compass/customer/setup.sh --check . --vault-id production@~/.config/compass/acme
 ```
 
 `--check` refuses a secret that is not encrypted with the vault ID of its environment, any development value of the product,
-a choice of modules that cannot run, and ERPNext without a chart of accounts. With `--vault-id` it also checks the vault of
-that environment. Then commit the repository and push it to a private git server.
+a choice of modules that cannot run, ERPNext without a chart of accounts, and a `mail.env` or `branding.env` that cannot work
+(a mail server without host, port or security, a bad color, a missing logo file). With `--vault-id` it also checks the vault
+of that environment, and that each mailbox with an address has its password there. Then commit the repository and push it to a private git server.
 
 ## 5. Deploy
 
@@ -288,18 +297,22 @@ the password reset of the user management then do not work. Set temporary passwo
 
 ```bash
 git -C compass fetch --tags && git -C compass checkout <tag>
-git commit -am "Update to <tag>"
+compass/customer/setup.sh migrate .
+git add compass environments .gitignore && git commit -am "Update to <tag>"
 ```
 
-Then deploy again.
+`migrate` moves a customer repository of release v0.1.44 or earlier to the layout of this guide: the look of `branding/` goes
+to `branding.env` of each environment that had it on, every environment gets a `mail.env`, and the vaults stay as they are, with
+every secret. On a repository that has the layout already, it changes nothing. Check with `git status` what it changed, then
+deploy again.
 
 ## Change a customer system
 
-After `init`, one command changes the modules, the product apps, the mailboxes and the look of a customer repository:
+Mailboxes and the look you change in place: edit `mail.env` or `branding.env` of the environment, set a new password with
+`secret set`, run `--check`, commit and deploy. The modules and the product apps change with one command:
 
 ```bash
 compass/customer/setup.sh update . --modules "nextcloud eurooffice backup" --apps "crm helpdesk raven" \
-  --mail mail.env --branding branding.env \
   --vault-id local@<source> --vault-id production@<source>
 ```
 
@@ -309,9 +322,11 @@ it: `--modules` and `--apps` are complete lists, and `--mail` is the complete se
 - checks every option first and changes nothing when one is wrong (an unknown module or app, `eurooffice` without
   `nextcloud`, a mail or branding file that cannot work, a vault password that does not fit);
 - keeps every secret of every vault. A vault with `--vault-id` gets only the generated secrets that it does not have yet;
-- with `--mail`, writes `environments/production/mail.env` and puts the passwords of its mailboxes into the vault of
-  `production`. Without `--vault-id production@<source>`, `ansible-vault` asks for its password;
-- with `--branding`, writes `branding/` again and turns on `compass_customer_branding_env` in the inventories;
+- with `--mail <file>` (an import, see [Mailboxes](#mailboxes)), writes `environments/production/mail.env` and puts the
+  passwords of its mailboxes into the vault of `production`. Without `--vault-id production@<source>`, `ansible-vault` asks
+  for its password;
+- with `--branding <file>` (an import, see [Branding](#branding)), writes `branding.env` of every environment again and copies
+  its images next to it;
 - runs `--check` and prints the next steps.
 
 Then add the DNS names of new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag` is the
@@ -334,19 +349,40 @@ Set these in `customer.env` when the default does not fit:
 
 ## Mailboxes
 
-Copy `customer/mail.env.example`, fill it in and give it to `init --mail <file>`, or later to `update --mail <file>`. Every mailbox is optional: without its
-address, nothing is sent or fetched for it.
+Each environment has its mailboxes in `environments/<environment>/mail.env`, without passwords. Every mailbox is optional:
+without its address, nothing is sent or fetched for it.
 
 - `SUPPORT_*`: Helpdesk fetches it by IMAP into tickets and answers by SMTP.
 - `SALES_*`: CRM fetches it by IMAP into leads.
 - `NOREPLY_*`: the sender of the system mails (password reset, notifications).
 
-The passwords go into the vault of `production`, the rest into `environments/production/mail.env`.
+To add a mailbox, fill in its address, its login if it differs, and the mail server in `mail.env` of the environment. Then put
+its password into the vault of the same environment:
+
+```bash
+compass/customer/setup.sh secret set . production SUPPORT_PASSWORD \
+  --vault-id production@~/.config/compass/acme-production.pass
+```
+
+The command asks for the password and does not show it. The keys are `SUPPORT_PASSWORD`, `SALES_PASSWORD` and
+`NOREPLY_PASSWORD`. `--check` with `--vault-id` refuses a mailbox without its password. A test mailbox for `local` works the
+same way in `environments/local/mail.env`.
+
+To import an existing mail file with passwords (the format of `customer/mail.env.example`), give it to `init --mail <file>` or
+`update . --mail <file>`: the mailboxes go to `environments/production/mail.env`, the passwords into the vault of
+`production`. The file holds plain-text passwords: keep it outside the customer repository, for example in
+`~/.config/compass/acme-mail.env` with `chmod 600`, and delete it after the import. The `.gitignore` of the customer
+repository ignores a `mail.env` in its root, and the vault password files `*.pass`.
 
 ## Branding
 
-Copy `branding/branding.env.example`, fill it in (name, colors, logo) and give it to `init --branding <file>`, or later
-to `update --branding <file>`. The sign-in page, Nextcloud and the apps then show the look of the customer.
+Each environment has its look in `environments/<environment>/branding.env`. Fill in the name, the colors and the file names of
+logo, sign-in logo and favicon, and put these svg or png files next to `branding.env`. Without any value, the environment has
+the default look. Deploy: the sign-in page, Nextcloud and the apps then show the look of the customer. To try a new logo, change
+`local` first, then copy the files to `production`.
+
+To import an existing branding file (the format of `branding/branding.env.example`), give it to `init --branding <file>` or
+`update . --branding <file>`: it writes `branding.env` of every environment and copies its images next to it.
 
 ## Backup and restore
 
@@ -360,9 +396,9 @@ Nextcloud and Frappe. Set in `customer.env`:
 | `COMPASS_BACKUP_S3_ENDPOINT`, `COMPASS_BACKUP_S3_REGION` | The S3 endpoint and the optional region | |
 | `COMPASS_BACKUP_KEEP` | Number of backups to keep | `7` |
 
-The S3 keys `COMPASS_BACKUP_S3_KEY_ID` and `COMPASS_BACKUP_S3_KEY` are secrets. Add them to the vault of the environment:
-`ansible-vault edit --vault-id production@<source> environments/production/group_vars/all/vault.yml`, below
-`compass_secrets:`. You create the bucket.
+The S3 keys `COMPASS_BACKUP_S3_KEY_ID` and `COMPASS_BACKUP_S3_KEY` are secrets. Add them to the vault of the environment,
+each with `compass/customer/setup.sh secret set . production COMPASS_BACKUP_S3_KEY_ID --vault-id production@<source>`. You
+create the bucket.
 
 **Backups are not encrypted.** Whoever reads the bucket reads password hashes and secrets. `--check` warns for an S3 target.
 
@@ -403,8 +439,8 @@ COMPASS_GIT_TOKEN=<read token of the app repositories> compass/frappe/customer-i
 - The token reaches the build only as a BuildKit secret. It is in no image layer and no log.
 - The product image has no C compiler: an app that needs one for a Python package cannot be built this way.
 
-For the deploy, set `compass_registry_user` in the inventory and `compass_registry_token: '<token>'` in the vault (outside
-`compass_secrets`), so the server can pull the customer image.
+For the deploy, set `compass_registry_user` in the inventory and the token in the vault, so the server can pull the customer
+image: `compass/customer/setup.sh secret set . production compass_registry_token --vault-id production@<source>`.
 
 ## Rotate the secrets
 
@@ -413,8 +449,9 @@ themselves must change.
 
 1. Choose a new vault password for the environment.
 2. Change the mailbox passwords at the mail provider, and the S3 keys and registry tokens at their provider.
-3. `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<new source> [--mail <file>]` writes new generated
-   secrets. Add the S3 keys and `compass_registry_token` again with `ansible-vault edit`.
+3. `compass/customer/setup.sh secrets . <environment> --vault-id <environment>@<new source>` writes new generated secrets. It
+   names the mailbox passwords to set again. Set them, the S3 keys and `compass_registry_token` again with
+   `compass/customer/setup.sh secret set . <environment> <KEY> --vault-id <environment>@<new source>`.
 4. The services keep some secrets from the first start: the database passwords, the admins of Keycloak, Nextcloud and Frappe,
    and the client secrets in the realm. Set each new value in its service before the deploy. This step is not tested.
 5. Deploy, and commit the new vault.
