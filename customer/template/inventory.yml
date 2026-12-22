@@ -1,6 +1,6 @@
-# The environment __ENVIRONMENT__ of the customer __NAME__: the server and its settings, without any secret. The
-# secrets are in group_vars/all/vault.yml next to this file, encrypted with the vault ID __ENVIRONMENT__. Run from the root of the
-# customer repository:
+# The environment __ENVIRONMENT__ of the customer __NAME__: the server and its settings, without any secret. Mailboxes and look
+# are in mail.env and branding.env next to this file, the secrets in group_vars/all/vault.yml, encrypted with the vault ID
+# __ENVIRONMENT__. Run from the root of the customer repository:
 #   ANSIBLE_CONFIG=compass/ansible/ansible.cfg ansible-playbook -i environments/__ENVIRONMENT__/inventory.yml compass/ansible/site.yml \
 #     --vault-id __ENVIRONMENT__@<password file outside git, or password manager script>
 # local is a Linux server or virtual machine of the operator, for example on the Mac; production is the server of the customer.
@@ -27,7 +27,5 @@ all:
     compass_release: HEAD
     # Own apps: the image of customer-image.json (compass/docs/operator.md); without own apps the product image runs.
     compass_customer_image: "{{ compass_customer_repo }}/customer-image.json"
-    # The look of the customer, from customer/setup.sh init --branding:
-    # compass_customer_branding_env: "{{ compass_customer_repo }}/branding/branding-__NAME__.env"
     # Registry of the customer image: the user here, the token as compass_registry_token in the vault of this environment.
     # compass_registry_user: ""

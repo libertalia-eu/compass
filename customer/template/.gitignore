@@ -3,3 +3,8 @@
 # A vault password never goes into the repository: keep it outside, or in a password manager.
 *.vault-pass
 .vault-pass*
+# A vault password file, if kept here by mistake (the guide keeps them in ~/.config/compass/).
+*.pass
+# A mail file with passwords for --mail belongs outside the repository; this ignores it in the root only, not
+# environments/<environment>/mail.env.
+/mail.env
