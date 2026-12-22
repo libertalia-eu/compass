@@ -349,6 +349,7 @@ it: `--modules` and `--apps` are complete lists, and `--mail` is the complete se
   for its password;
 - with `--branding <file>` (an import, see [Branding](#branding)), writes `branding.env` of every environment again and copies
   its images next to it;
+- with `--ci`, writes the CI of `init --ci` (see [CI](#ci-optional));
 - runs `--check` and prints the next steps.
 
 Then add the DNS names of new modules (`cloud.` for `nextcloud`, `office.` for `eurooffice`), commit and deploy. `--rag` is the
@@ -499,5 +500,9 @@ This env file holds no secret of a module that you did not choose. To move such 
 server, and builds it again on a merge to `main`. This CI uses the test infrastructure of Libertalia (Coolify, Hetzner) and
 the private repository `libertalia-eu/compass-ci-slots`. Ask Libertalia for access. `init --ci` stops with an error without it.
 The `README.md` of the customer repository lists the secrets and variables of the workflow.
+
+To add the CI to a customer repository later, run `compass/customer/setup.sh update . --ci`. After a new release, the same
+command writes the workflow, `ci-slots.version` and the Compose file of the slot again for the slot tooling of the release.
+Commit the files, then set the secrets and variables on Forgejo.
 
 Without `--ci`, build the customer image as in [Own apps](#own-apps).
